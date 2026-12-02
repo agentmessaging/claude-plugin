@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `save_to_inbox` trusts a message only when its signature checks out against the key registered for the sender (`amp_verify_message`). Before, any address on the local provider domain was trusted without a check, and a `.local` record sent with the message is no longer taken as the server's.
+
 ### Native Windows (Git Bash)
 
 AI Maestro runs on Windows without WSL (23blocks-OS/ai-maestro, F041); the AMP scripts run there in Git Bash. Git for Windows' curl converts its arguments to the ANSI code page, so accents and emoji in request bodies arrived mangled.
