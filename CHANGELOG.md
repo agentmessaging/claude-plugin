@@ -4,7 +4,7 @@
 
 - `amp-inbox` and `amp-read` show the sender's name next to the address when the provider stored one in `local.from_name` (AMP 04). The name comes from the provider's directory, never from the sender.
 - `save_to_inbox` trusts a message only when its signature checks out against the key registered for the sender (`amp_verify_message`). Before, any address on the local provider domain was trusted without a check, and a `.local` record sent with the message is no longer taken as the server's.
-- `amp-register` no longer POSTs the new address to AI Maestro's `/api/agents/<id>/amp/addresses`. Since AI Maestro 0.107.98 that endpoint is read-only (add answers 410 Gone): the addresses an agent answers to come from its identity, and AI Maestro registers them itself.
+- `amp-register` no longer POSTs the new address to AI Maestro's `/api/agents/<id>/amp/addresses`. Since AI Maestro 0.107.98 that endpoint is read-only (add answers 410 Gone): the addresses an agent answers to come from its identity and its saved provider registrations, which AI Maestro reads directly.
 
 ### Native Windows (Git Bash)
 
