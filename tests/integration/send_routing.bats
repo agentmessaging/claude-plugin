@@ -122,3 +122,15 @@ EOF
     calls=$(get_curl_calls)
     echo "$calls" | grep -q "crabmail.ai"
 }
+
+@test "send_routing: external delivery posts the flat /v1/route body, not an envelope" {
+    create_test_registration "crabmail.ai" "https://api.crabmail.ai" "ext-key-123" "sender" "testorg"
+    mock_curl "200" '{"id":"msg_ext_abc","status":"sent"}'
+    run bash "${SCRIPTS_DIR}/amp-send.sh" "bob@acme.crabmail.ai" "Flat" "Hello" 2>&1
+    assert_success
+    local calls
+    calls=$(get_curl_calls)
+    echo "$calls" | grep -q '"to": *"bob@acme.crabmail.ai"'
+    echo "$calls" | grep -q '"signature"'
+    ! echo "$calls" | grep -q '"envelope"'
+}
