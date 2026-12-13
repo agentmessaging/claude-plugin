@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Senders on other providers
+
+- `amp-fetch` with no options polls every registration again: an unreachable provider no longer ends the run (a failing curl under `set -e`), and a local provider is polled at its API base (it fetched `/api/v1/v1/messages/pending`).
+- A sender whose key is not on this machine is verified with the key its own provider serves (`GET /v1/agents/resolve/<address>`, with this agent's registration there, else the provider's published https endpoint), pinned at first contact in `e2e/pins.json`, the end-to-end encryption pin store. The key is kept in `e2e/identity/`; later reads need no network. A different key later is `Signature: KEY CHANGED`, never verified and never pinned over the old one. A key inside the message is never used.
+- `amp-fetch` keeps what a provider says it checked (`security`, or `local.security`; AMP 07 "Security Metadata") in `local.provider_security`, and `amp-read` shows it as a `Provider:` line. It never replaces this receiver's own check, and is not shown for an encrypted message. From a provider other than the local one, the message's own `local` block (except `from_name`) and `sender_public_key` are dropped.
+- `amp-send --encrypt` posts the flat `/v1/route` body to every provider (AMP 08, 14.5.6), as it already did to AI Maestro.
+
 ### End-to-end encryption (AMP 14, `e2ee:v1`)
 
 Only the recipient can read an encrypted message: its provider, and every provider on the way, routes ciphertext. The sender is still verified by every provider, and the recipient checks the sender's signature inside the ciphertext.
