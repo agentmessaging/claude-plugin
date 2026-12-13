@@ -79,7 +79,7 @@ existing_registration() {
     assert_success
     refute_output --partial "$SECRET"
     [ "$(jq -r .apiKey "$REG")" = "$SECRET" ]
-    [ "$(stat -f %Lp "$REG" 2>/dev/null || stat -c %a "$REG")" = "600" ]
+    [ "$(ls -l "$REG" | cut -c1-10)" = "-rw-------" ]
     # apiUrl has no /v1; the script appends it
     grep -q '^https://api.amp.example.com/v1/auth/claim-key/challenge {"address":"alice@acme.amp.example.com"}' "${BATS_TEST_TMPDIR}/calls.log"
     grep -q '^https://api.amp.example.com/v1/auth/claim-key {' "${BATS_TEST_TMPDIR}/calls.log"
@@ -181,7 +181,7 @@ existing_registration() {
     refute_output --partial "$SECRET"
     head -n1 "${BATS_TEST_TMPDIR}/calls.log" | grep -q '"key_delivery":"claim"'
     [ "$(jq -r .apiKey "$REG")" = "$SECRET" ]
-    [ "$(stat -f %Lp "$REG" 2>/dev/null || stat -c %a "$REG")" = "600" ]
+    [ "$(ls -l "$REG" | cut -c1-10)" = "-rw-------" ]
 }
 
 @test "claim_key: amp-register keeps the registration and points to amp-claim-key when the claim fails" {
