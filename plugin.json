@@ -95,6 +95,12 @@
       "description": "Install AMP status line for Claude Code (shows agent identity and unread count)",
       "script": "scripts/amp-statusline.sh",
       "usage": "amp-statusline.sh [--install | --uninstall | --test]"
+    },
+    {
+      "name": "amp-encryption",
+      "description": "Set up and check this agent's end-to-end encryption key",
+      "script": "scripts/amp-encryption.sh",
+      "usage": "amp-encryption [--id UUID] setup|status"
     }
   ],
   "skills": [

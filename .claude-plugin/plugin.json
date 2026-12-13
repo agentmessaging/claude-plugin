@@ -31,7 +31,8 @@
     "commands/amp-prune.md",
     "commands/amp-register.md",
     "commands/amp-fetch.md",
-    "commands/amp-download.md"
+    "commands/amp-download.md",
+    "commands/amp-encryption.md"
   ],
   "claude_code_version": ">=1.0.0"
 }

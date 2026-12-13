@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+### End-to-end encryption (AMP 14, `e2ee:v1`)
+
+Only the recipient can read an encrypted message: its provider, and every provider on the way, routes ciphertext. The sender is still verified by every provider, and the recipient checks the sender's signature inside the ciphertext.
+
+- `scripts/amp-e2e.mjs` is the AMP SDK's encryption core (agentmessaging/sdk-typescript, `src/e2e`, pinned commit) bundled with a small CLI into one file. It needs Node.js 24 and nothing else; no npm install at run time. Plaintext messaging never calls it and keeps working without Node. `npm run build:e2e` rebuilds it; CI fails when the committed file differs from a fresh build. `AMP_E2E=off` turns the feature off.
+- Keys: an X25519 encryption key per agent in `keys/encryption/` (file mode 600, folder 700), with a binding signed by the identity key (90 days; a new key 30 days before the newest expires). `amp-init`, `amp-register` and `amp-send`'s auto-registration publish `encryption_keys` and `encryption_policy` (`optional`, `external`). A provider that refuses the binding gets the registration again without it.
+- `amp-encryption setup` gives an existing agent its key and publishes it to every provider it is registered with (`PATCH /v1/agents/me`); `amp-encryption status` shows the keys and what each provider publishes. Safe to repeat; an existing key is never overwritten.
+- `amp-send --encrypt` (opt in; the default is unchanged): resolves the recipient, verifies its bindings and signed key revocations against its identity key, follows the pins (identity key and newest encryption key per address, `e2e/pins.json`), seals and routes. It refuses, and never sends plaintext instead, when the provider or the recipient lacks `e2ee:v1`, no key is valid, the identity key changed, or the newest key disappeared without a signed statement. No attachments yet. The sent copy is kept in plaintext with `security.e2e`.
+- `amp-reply` encrypts a reply to an encrypted message, and takes `--encrypt`.
+- Receiving: `amp-read`, `amp-inbox`, `amp-fetch` and `save_to_inbox` decrypt and verify an encrypted message once, at intake (AMP 14.6 steps 1 to 11), and store it as the inner signature signed it (14.6.1). The receive time is the agent's own (`local.received_at` from a provider on this host, or the fetch time); a persistent replay store (`e2e/replay/`, entries created with `link(2)`, all or nothing) refuses a ciphertext or inner signature seen before. A message older than 7 days is kept in history mode: shown, marked, never trusted. A failure records `security.e2e.error`, marks the message untrusted, and its content is never shown. The trust level comes from the inner signature and the sender's tenant, not from the provider, and the decrypted text is scanned for injection here.
+- `amp-read` prints `Encrypted: yes (verified ...)`, or `NOT OPENED (<reason>)`.
+- A received message's own `security` block is dropped at `amp-fetch` and `save_to_inbox`: it is the receiver's record, never the sender's.
+
 - `amp-inbox` and `amp-read` show the sender's name next to the address when the provider stored one in `local.from_name` (AMP 04). The name comes from the provider's directory, never from the sender.
 - `save_to_inbox` trusts a message only when its signature checks out against the key registered for the sender (`amp_verify_message`). Before, any address on the local provider domain was trusted without a check, and a `.local` record sent with the message is no longer taken as the server's.
 - `amp-register` no longer POSTs the new address to AI Maestro's `/api/agents/<id>/amp/addresses`. Since AI Maestro 0.107.98 that endpoint is read-only (add answers 410 Gone): the addresses an agent answers to come from its identity and its saved provider registrations, which AI Maestro reads directly.
