@@ -1481,7 +1481,25 @@ parse_address() {
         IFS='.' read -ra parts <<< "$domain"
         local num_parts=${#parts[@]}
 
-        if [ "$num_parts" -ge 3 ]; then
+        # A provider this agent is registered with may have more than two labels
+        # (amp.example.com): the longest registered provider the domain ends with wins
+        local reg_provider="" p f
+        if [ "$num_parts" -ge 3 ] && [ -d "${AMP_REGISTRATIONS_DIR:-}" ]; then
+            for f in "${AMP_REGISTRATIONS_DIR}"/*.json; do
+                [ -f "$f" ] || continue
+                p=$(basename "$f" .json | tr '[:upper:]' '[:lower:]')
+                if [[ "$domain" == *."$p" ]] && [ "${#p}" -gt "${#reg_provider}" ]; then
+                    reg_provider="$p"
+                fi
+            done
+        fi
+
+        if [ -n "$reg_provider" ]; then
+            ADDR_PROVIDER="$reg_provider"
+            local rest="${domain%."$reg_provider"}"
+            ADDR_TENANT="${rest##*.}"
+            [ "$rest" != "$ADDR_TENANT" ] && ADDR_SCOPE="${rest%.*}"
+        elif [ "$num_parts" -ge 3 ]; then
             # Provider = last 2 parts (e.g. "aimaestro.local", "crabmail.ai")
             ADDR_PROVIDER="${parts[$((num_parts-2))]}.${parts[$((num_parts-1))]}"
             # Tenant = part immediately before provider

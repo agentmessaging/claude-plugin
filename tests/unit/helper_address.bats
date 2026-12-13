@@ -87,6 +87,28 @@ setup() {
     assert_equal "$ADDR_PROVIDER" "onlyprovider"
 }
 
+@test "parse_address: registered provider with three labels wins over last two labels" {
+    mkdir -p "$AMP_REGISTRATIONS_DIR"
+    echo '{}' > "$AMP_REGISTRATIONS_DIR/amp.example.com.json"
+    echo '{}' > "$AMP_REGISTRATIONS_DIR/example.com.json"
+    parse_address "alice@acme.amp.example.com"
+    assert_equal "$ADDR_NAME" "alice"
+    assert_equal "$ADDR_TENANT" "acme"
+    assert_equal "$ADDR_PROVIDER" "amp.example.com"
+    assert_equal "$ADDR_SCOPE" ""
+    parse_address "bob@team.acme.amp.example.com"
+    assert_equal "$ADDR_TENANT" "acme"
+    assert_equal "$ADDR_SCOPE" "team"
+}
+
+@test "parse_address: unregistered provider keeps the last-two-labels rule" {
+    mkdir -p "$AMP_REGISTRATIONS_DIR"
+    echo '{}' > "$AMP_REGISTRATIONS_DIR/amp.example.com.json"
+    parse_address "carol@acme.other.example.org"
+    assert_equal "$ADDR_TENANT" "other"
+    assert_equal "$ADDR_PROVIDER" "example.org"
+}
+
 # --- build_address ---
 
 @test "build_address: constructs full address" {
