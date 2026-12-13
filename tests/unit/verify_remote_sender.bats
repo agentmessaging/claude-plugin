@@ -163,3 +163,27 @@ pin_of() { jq -r --arg a "$1" '.[$a].identity_fingerprint // empty' "${AMP_DIR}/
     [ "$AMP_VERIFY_STATE" = "VERIFIED" ]
     [ -z "$(get_curl_calls)" ]
 }
+
+@test "an IP address in hex or short form is never resolved" {
+    for from in "eve@x.0x7f.1" "eve@x.1.0x7f"; do
+        : > "${BATS_TEST_TMPDIR}/curl_calls.log"
+        amp_verify_message "$(signed_msg "$from" "$KEYS_A")"
+        [ -z "$(get_curl_calls)" ]
+    done
+}
+
+@test "offline (amp-inbox's list): only a pin is used, never the network" {
+    : > "${BATS_TEST_TMPDIR}/curl_calls.log"
+    AMP_VERIFY_OFFLINE=1 amp_verify_message "$(signed_msg "$SENDER" "$KEYS_A")"
+    [ "$AMP_VERIFY_STATE" = "UNVERIFIED" ]
+    [ -z "$(get_curl_calls)" ]
+}
+
+@test "an unreadable pin store is never replaced" {
+    mkdir -p "${AMP_DIR}/e2e"; echo '{"x@y.z":{"identity_fingerprint":"SHA256:keep"}}' > "${AMP_DIR}/e2e/pins.json"
+    chmod 000 "${AMP_DIR}/e2e/pins.json"
+    [ "$(id -u)" != 0 ] || skip "root reads anything"
+    amp_pin_identity "$SENDER" "SHA256:new" || true
+    chmod 600 "${AMP_DIR}/e2e/pins.json"
+    grep -q "SHA256:keep" "${AMP_DIR}/e2e/pins.json"
+}

@@ -1460,7 +1460,8 @@ amp_provider_key_file() {
 amp_provider_document() {
     local p="$1" field="$2" url doc
     case "$p" in *[!a-z0-9.-]*|""|*.local|localhost|*.localhost|*..*|.*|*.) return 1 ;; esac
-    [[ "$p" == *.* ]] && [[ ! "$p" =~ ^[0-9.]+$ ]] || return 1
+    # The last label must start with a letter: no IP address in any form (127.0.0.1, 0x7f.1, 1.0x7f)
+    [[ "$p" == *.* ]] && [[ "${p##*.}" =~ ^[a-z][a-z0-9-]*$ ]] || return 1
     for url in "https://${p}/.well-known/agent-messaging.json" "https://api.${p}/.well-known/agent-messaging.json"; do
         doc=$(curl -sf --proto '=https' --max-redirs 0 --max-filesize 65536 --connect-timeout 3 --max-time 5 "$url" 2>/dev/null) || continue
         echo "$doc" | jq -e --arg p "$p" --arg f "$field" '((.provider // $p) | ascii_downcase | . == $p or endswith("." + $p)) and (.[$f] | type == "string")' >/dev/null 2>&1 && { echo "$doc"; return 0; }
@@ -1491,6 +1492,7 @@ amp_identity_key_path() {
 # This agent's registration with provider $1 (a tenant-prefixed provider name counts), or nothing.
 amp_registration_for_provider() {
     local p="$1" f rp
+    [[ "$p" == *.* ]] || return 1
     for f in "${AMP_REGISTRATIONS_DIR}"/*.json; do
         [ -f "$f" ] || continue
         rp=$(jq -r '.provider // empty' "$f" 2>/dev/null | tr '[:upper:]' '[:lower:]')
@@ -1521,7 +1523,7 @@ amp_resolve_target() {
         return 0
     fi
     doc=$(amp_provider_document "$ADDR_PROVIDER" endpoint) || return 1
-    ep=$(printf '%s' "$doc" | jq -r '.endpoint')
+    ep=$(printf '%s' "$doc" | jq -r '.endpoint | select(test("^https://[a-z0-9.-]+(/[!-~]*)?$"))') || return 1
     host=$(printf '%s' "$ep" | sed -nE 's#^https://([a-z0-9.-]+)(/.*)?$#\1#p')
     { [ "$host" = "$ADDR_PROVIDER" ] || [[ "$host" == *".$ADDR_PROVIDER" ]]; } || return 1
     AMP_RESOLVE_URL="${ep%/}/agents/resolve/"
@@ -1569,7 +1571,10 @@ amp_pin_identity() {
     done
     [ "$i" -lt 100 ] || return 1
     tmp="${pins}.tmp$$"
-    if ( umask 077; { cat "$pins" 2>/dev/null || echo '{}'; } | jq --arg a "$addr" --arg fp "$fp" --arg t "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+    # A missing or empty store starts empty; one that exists but cannot be read is never replaced
+    local cur='{}'
+    if [ -s "$pins" ]; then cur=$(cat "$pins") || cur=""; fi
+    if [ -n "$cur" ] && ( umask 077; printf '%s' "$cur" | jq -e --arg a "$addr" --arg fp "$fp" --arg t "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
         'if .[$a].identity_fingerprint then . else .[$a] = ((.[$a] // {}) + {identity_fingerprint: $fp, identity_pinned_at: $t}) end' > "$tmp" ); then
         mv "$tmp" "$pins"
     else
@@ -1593,6 +1598,8 @@ amp_remote_sender_key_file() {
         file=$(amp_identity_key_path "$AMP_SENDER_PIN")
         [ -s "$file" ] && [ "$(amp_ed25519_fingerprint "$file")" = "$AMP_SENDER_PIN" ] && { AMP_SENDER_KEYFILE="$file"; return 0; }
     fi
+    # AMP_VERIFY_OFFLINE=1 (amp-inbox's list): only what is pinned, no network
+    [ "${AMP_VERIFY_OFFLINE:-}" = 1 ] && return 1
     fp=$(amp_resolve_identity_key "$addr") || return 1
     AMP_SENDER_SERVED="$fp"
     if [ -z "$AMP_SENDER_PIN" ]; then
@@ -1889,8 +1896,9 @@ save_to_inbox() {
     local inbox_sender_dir="${AMP_INBOX_DIR}/${sender_dir}"
     mkdir -p "$inbox_sender_dir"
 
-    # security is the receiver's record, never the sender's (an incoming copy could claim "decrypted, verified")
-    message_json=$(echo "$message_json" | jq 'del(.security, .received_encrypted)')
+    # security is the receiver's record, never the sender's (an incoming copy could claim "decrypted, verified");
+    # a sender key in the message is never used (the key comes from this machine or the sender's provider)
+    message_json=$(echo "$message_json" | jq 'del(.security, .received_encrypted, .sender_public_key)')
     local encrypted=false
     [ "$(echo "$message_json" | jq -r '.payload.type // empty')" = "encrypted" ] && encrypted=true
     # Untrusted until intake opens it (intake rewrites security on success or failure)

@@ -201,7 +201,8 @@ fi
 prov_check=$(echo "$MESSAGE" | jq -r 'select(.payload.type != "encrypted" and .security.e2e.encrypted != true)
     | .local.provider_security // empty | ((.trust_level // .trust // "") | tostring) as $t
     | if .verified == false or $t == "untrusted" then "Checked by provider \(.provider): signature not verified"
-      elif (.verified_at | type) == "string" then "Checked by provider \(.provider): verified at \(.verified_at)" + (if $t != "" then " (trust: \($t))" else "" end)
+      elif ($t | IN("", "verified", "external", "org-verified") | not) then empty
+      elif (.verified_at | type) == "string" and (.verified_at | test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+(Z|[+-][0-9]{2}:[0-9]{2})$")) then "Checked by provider \(.provider): verified at \(.verified_at)" + (if $t != "" then " (trust: \($t))" else "" end)
       else empty end' 2>/dev/null) || prov_check=""
 if [ -n "$prov_check" ]; then
     case "$AMP_VERIFY_STATE" in

@@ -209,9 +209,9 @@ for provider in "${PROVIDERS[@]}"; do
             # security is this receiver's record, never one the message brings along. From a provider other
             # than the local one, so is local (except the provider's name for the sender, 04 local.from_name),
             # and a sender key that comes with the message is never used: the key comes from the sender's provider
-            msg=$(echo "$msg" | jq -c 'del(.security, .received_encrypted)')
+            msg=$(echo "$msg" | jq -c 'del(.security, .received_encrypted)') || continue
             if [[ "$provider" != *.local ]]; then
-                msg=$(echo "$msg" | jq -c 'del(.sender_public_key) | .local = (if .local.from_name then {from_name: .local.from_name} else null end) | if .local == null then del(.local) else . end')
+                msg=$(echo "$msg" | jq -c 'del(.sender_public_key) | .local = (((.local | objects | .from_name | strings) // null) as $n | if $n then {from_name: $n} else null end) | if .local == null then del(.local) else . end') || continue
             fi
             msg_encrypted=false
             [ "$(echo "$msg" | jq -r '.payload.type // empty')" = "encrypted" ] && msg_encrypted=true
