@@ -227,7 +227,7 @@ echo "$body"
 echo ""
 
 # Show attachments if present
-attachments=$(echo "$MESSAGE" | jq '.payload.attachments // []')
+attachments=$(echo "$MESSAGE" | jq 'if .payload.type == "encrypted" then [] else (.payload.attachments // []) end')
 att_count=$(echo "$attachments" | jq 'length')
 # AFP attachments (storage: "afp") are references into an Agent Files Protocol
 # space, fetched with afp-get.sh. Everything else is a provider attachment.

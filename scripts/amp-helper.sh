@@ -1036,7 +1036,7 @@ _amp_register_post() {
 }
 
 # The registration also publishes this agent's encryption keys and policy (AMP 14.3.3), when it has Node 24.
-# A provider that refuses them (422 encryption_key_invalid) gets the registration again without them.
+# A provider that refuses them (400 or 422) gets the registration again without them.
 amp_register_request() {
     local url="$1" body="$2" auth="${3:-}"
     shift 2; if [ $# -gt 0 ]; then shift; fi
@@ -1047,12 +1047,12 @@ amp_register_request() {
         return 0
     fi
     response=$(_amp_register_request_once "$url" "$(printf '%s' "$body" | jq -c --argjson e "$fields" '. + $e')" "$auth" "$@")
-    if [ "$(printf '%s\n' "$response" | tail -n1)" = "422" ] && \
-       [ "$(printf '%s\n' "$response" | sed '$d' | jq -r '.error // empty' 2>/dev/null)" = "encryption_key_invalid" ]; then
-        echo "  The provider refused this agent's encryption key binding; registering without it (run amp-encryption.sh status)." >&2
+    # 422 encryption_key_invalid, or a provider whose schema refuses unknown fields (400/422): register as before
+    case "$(printf '%s\n' "$response" | tail -n1)" in 400|422)
+        echo "  The provider refused the registration with this agent's encryption key; registering without it (run amp-encryption.sh status)." >&2
         _amp_register_request_once "$url" "$body" "$auth" "$@"
-        return 0
-    fi
+        return 0 ;;
+    esac
     printf '%s\n' "$response"
 }
 
@@ -1168,7 +1168,8 @@ amp_registration_base() {
 # the first time (and a new one 30 days before the newest expires). Prints {} when encryption is not available.
 amp_e2e_register_fields() {
     amp_e2e_available && [ -f "${AMP_KEYS_DIR}/private.pem" ] || { echo '{}'; return 0; }
-    amp_e2e ensure 2>/dev/null | jq -c '{encryption_keys, encryption_policy}' 2>/dev/null || echo '{}'
+    local out
+    out=$(amp_e2e ensure 2>/dev/null) && printf '%s' "$out" | jq -ce '{encryption_keys, encryption_policy}' 2>/dev/null || echo '{}'
 }
 
 # Every address this agent answers to, lowercase, as a JSON array.
@@ -1187,7 +1188,7 @@ amp_own_addresses_json() {
 # Args: file [--relay]
 amp_e2e_intake_file() {
     local file="$1" relay="${2:-}"
-    jq -e '.payload.type == "encrypted" and ((.security.e2e.decrypted_at // .security.e2e.error) == null)' "$file" >/dev/null 2>&1 || return 0
+    jq -e '.payload.type == "encrypted" and .security.e2e.decrypted_at == null and (.security.e2e.error == null or .security.e2e.retry == true)' "$file" >/dev/null 2>&1 || return 0
     if ! amp_e2e_available; then
         echo "Note: $(basename "$file" .json) is end-to-end encrypted; reading it needs Node.js 24 or later." >&2
         return 0
@@ -1204,11 +1205,11 @@ amp_e2e_intake_file() {
         base=$(amp_registration_base "$reg")
         apikey=$(printf '%s' "$reg" | jq -r '.apiKey // empty')
     fi
-    req=$(jq -n --argjson own "$(amp_own_addresses_json)" --arg trust "$trust" --arg keyfile "$keyfile" \
-        --arg url "${base:+${base}/agents/resolve/}" --arg key "$apikey" \
+    req=$(AMP_E2E_RESOLVE_KEY="$apikey" jq -n --argjson own "$(amp_own_addresses_json)" --arg trust "$trust" --arg keyfile "$keyfile" \
+        --arg url "${base:+${base}/agents/resolve/}" \
         '{own_addresses: $own, trust_if_verified: $trust}
          + (if $keyfile != "" then {sender_key_file: $keyfile} else {} end)
-         + (if $url != "" then {resolve: {url: $url, api_key: $key}} else {} end)')
+         + (if $url != "" then {resolve: {url: $url, api_key: $ENV.AMP_E2E_RESOLVE_KEY}} else {} end)')
     res=$(printf '%s' "$req" | amp_e2e intake "$file" ${relay:+--relay} 2>/dev/null) || true
     case "$(printf '%s' "$res" | jq -r '.status // empty' 2>/dev/null)" in
         ok)
@@ -1708,6 +1709,8 @@ save_to_inbox() {
     message_json=$(echo "$message_json" | jq 'del(.security, .received_encrypted)')
     local encrypted=false
     [ "$(echo "$message_json" | jq -r '.payload.type // empty')" = "encrypted" ] && encrypted=true
+    # Untrusted until intake opens it (intake rewrites security on success or failure)
+    [ "$encrypted" = true ] && message_json=$(echo "$message_json" | jq '.security = {trust_level: "untrusted"}')
 
     # Apply content security if enabled and security module loaded. Not to ciphertext: intake below checks
     # an encrypted message, and the decrypted text is scanned there.

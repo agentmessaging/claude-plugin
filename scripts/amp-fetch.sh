@@ -205,6 +205,8 @@ for provider in "${PROVIDERS[@]}"; do
             msg=$(echo "$msg" | jq -c 'del(.security, .received_encrypted)')
             msg_encrypted=false
             [ "$(echo "$msg" | jq -r '.payload.type // empty')" = "encrypted" ] && msg_encrypted=true
+            # Untrusted until intake opens it (intake rewrites security on success or failure)
+            [ "$msg_encrypted" = true ] && msg=$(echo "$msg" | jq -c '.security = {trust_level: "untrusted"}')
 
             # Signature verification for fetched messages
             # If the message has a valid signature, verify it locally when possible.

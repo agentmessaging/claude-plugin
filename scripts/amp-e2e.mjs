@@ -1583,8 +1583,8 @@ var readJson = (f, dflt) => {
   }
 };
 function writeAtomic(file, text, mode = 384) {
-  const tmp = `${file}.tmp${process.pid}`;
-  fs.writeFileSync(tmp, text, { mode });
+  const tmp = `${file}.tmp${process.pid}.${crypto2.randomBytes(6).toString("hex")}`;
+  fs.writeFileSync(tmp, text, { mode, flag: "wx" });
   fs.renameSync(tmp, file);
 }
 var readStdin = () => {
@@ -1643,12 +1643,12 @@ async function ensure() {
     const now = Date.now();
     let changed = false;
     for (const k of index.keys) {
-      if (k.binding.identity_fingerprint === idFp || Date.parse(k.binding.expires_at) <= now) continue;
+      if (k.binding.identity_fingerprint === idFp || Date.parse(k.binding.expires_at) <= now || !fs.existsSync(path.join(KEY_DIR, k.file))) continue;
       const pub = crypto2.createPublicKey(crypto2.createPrivateKey(fs.readFileSync(path.join(KEY_DIR, k.file))));
       k.binding = createKeyBinding({ identityPrivateKey: idKey, encryptionPublicKey: pub, createdAt: k.binding.created_at, expiresAt: k.binding.expires_at });
       changed = true;
     }
-    const live = index.keys.filter((k) => Date.parse(k.binding.expires_at) > now && k.binding.identity_fingerprint === idFp);
+    const live = index.keys.filter((k) => Date.parse(k.binding.expires_at) > now && k.binding.identity_fingerprint === idFp && fs.existsSync(path.join(KEY_DIR, k.file)));
     const newest2 = live.reduce((a, k) => !a || Date.parse(k.binding.created_at) > Date.parse(a.binding.created_at) ? k : a, null);
     let created = false;
     if (!newest2 || Date.parse(newest2.binding.expires_at) - now < RENEW_BEFORE) {
@@ -1749,7 +1749,7 @@ async function intake(file, relay) {
   return withLock(file + ".e2e-lock", async () => {
     const msg = JSON.parse(fs.readFileSync(file, "utf8"));
     const done = msg.security?.e2e;
-    if (msg.payload?.type !== "encrypted" || done?.decrypted_at || done?.error) return { status: "skipped" };
+    if (msg.payload?.type !== "encrypted" || done?.decrypted_at || done?.error && !done.retry) return { status: "skipped" };
     const env = { ...msg.envelope };
     if (env.in_reply_to === null) delete env.in_reply_to;
     const from = String(env.from || "");
@@ -1757,8 +1757,8 @@ async function intake(file, relay) {
     if (!key) return { status: "pending", reason: `no identity key found for ${from}` };
     const keyFp = fingerprint(key);
     const providerScanned = done?.provider_scanned;
-    const fail = (error, step, note) => {
-      const failed = { ...msg, security: { trust_level: "untrusted", e2e: { encrypted: true, error, step, ...note ? { note } : {}, ...providerScanned !== void 0 ? { provider_scanned: providerScanned } : {} } } };
+    const fail = (error, step, note, retry) => {
+      const failed = { ...msg, security: { trust_level: "untrusted", e2e: { encrypted: true, error, step, ...note ? { note } : {}, ...retry ? { retry: true } : {}, ...providerScanned !== void 0 ? { provider_scanned: providerScanned } : {} } } };
       writeAtomic(file, JSON.stringify(failed, null, 2) + "\n");
       return { status: "error", error, step };
     };
@@ -1782,7 +1782,7 @@ async function intake(file, relay) {
       store.prune();
     } catch {
     }
-    if (!r.ok) return fail(r.error, r.step);
+    if (!r.ok) return fail(r.error, r.step, void 0, r.error === "replay");
     const e2e = { ...r.e2e, ...providerScanned !== void 0 ? { provider_scanned: providerScanned } : {} };
     const stored = {
       ...msg,

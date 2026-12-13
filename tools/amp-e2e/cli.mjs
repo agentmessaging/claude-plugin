@@ -50,8 +50,8 @@ const readJson = (f, dflt) => {
 }
 /** Write a file whole or not at all: a temporary file in the same folder, then rename. */
 function writeAtomic(file, text, mode = 0o600) {
-  const tmp = `${file}.tmp${process.pid}`
-  fs.writeFileSync(tmp, text, { mode })
+  const tmp = `${file}.tmp${process.pid}.${crypto.randomBytes(6).toString('hex')}`
+  fs.writeFileSync(tmp, text, { mode, flag: 'wx' })
   fs.renameSync(tmp, file)
 }
 const readStdin = () => {
@@ -121,12 +121,13 @@ async function ensure() {
     let changed = false
     // A new identity key (amp-init rotation) breaks every binding it did not sign: sign them again, same times.
     for (const k of index.keys) {
-      if (k.binding.identity_fingerprint === idFp || Date.parse(k.binding.expires_at) <= now) continue
+      if (k.binding.identity_fingerprint === idFp || Date.parse(k.binding.expires_at) <= now || !fs.existsSync(path.join(KEY_DIR, k.file))) continue
       const pub = crypto.createPublicKey(crypto.createPrivateKey(fs.readFileSync(path.join(KEY_DIR, k.file))))
       k.binding = E.createKeyBinding({ identityPrivateKey: idKey, encryptionPublicKey: pub, createdAt: k.binding.created_at, expiresAt: k.binding.expires_at })
       changed = true
     }
-    const live = index.keys.filter((k) => Date.parse(k.binding.expires_at) > now && k.binding.identity_fingerprint === idFp)
+    // A binding whose private key file is gone would make senders encrypt to a key this agent cannot open
+    const live = index.keys.filter((k) => Date.parse(k.binding.expires_at) > now && k.binding.identity_fingerprint === idFp && fs.existsSync(path.join(KEY_DIR, k.file)))
     const newest = live.reduce((a, k) => (!a || Date.parse(k.binding.created_at) > Date.parse(a.binding.created_at) ? k : a), null)
     let created = false
     if (!newest || Date.parse(newest.binding.expires_at) - now < RENEW_BEFORE) {
@@ -248,7 +249,7 @@ async function intake(file, relay) {
   return withLock(file + '.e2e-lock', async () => {
     const msg = JSON.parse(fs.readFileSync(file, 'utf8'))
     const done = msg.security?.e2e
-    if (msg.payload?.type !== 'encrypted' || done?.decrypted_at || done?.error) return { status: 'skipped' }
+    if (msg.payload?.type !== 'encrypted' || done?.decrypted_at || (done?.error && !done.retry)) return { status: 'skipped' }
 
     const env = { ...msg.envelope }
     // Some stores write absent fields as null; null is not a value here (14.4 omits in_reply_to)
@@ -259,8 +260,8 @@ async function intake(file, relay) {
     const keyFp = E.fingerprint(key)
 
     const providerScanned = done?.provider_scanned
-    const fail = (error, step, note) => {
-      const failed = { ...msg, security: { trust_level: 'untrusted', e2e: { encrypted: true, error, step, ...(note ? { note } : {}), ...(providerScanned !== undefined ? { provider_scanned: providerScanned } : {}) } } }
+    const fail = (error, step, note, retry) => {
+      const failed = { ...msg, security: { trust_level: 'untrusted', e2e: { encrypted: true, error, step, ...(note ? { note } : {}), ...(retry ? { retry: true } : {}), ...(providerScanned !== undefined ? { provider_scanned: providerScanned } : {}) } } }
       writeAtomic(file, JSON.stringify(failed, null, 2) + '\n')
       return { status: 'error', error, step }
     }
@@ -285,7 +286,10 @@ async function intake(file, relay) {
     try {
       store.prune()
     } catch {}
-    if (!r.ok) return fail(r.error, r.step)
+    // shortcut: a replay failure is recorded but tried again at the next intake, so a crash between the replay entries
+    // and the write, or a queued delivery outside the receive window, is not lost for good; the content stays hidden.
+    // Upgrade: tag replay entries with the message id so a retry of the same file passes.
+    if (!r.ok) return fail(r.error, r.step, undefined, r.error === 'replay')
 
     const e2e = { ...r.e2e, ...(providerScanned !== undefined ? { provider_scanned: providerScanned } : {}) }
     const stored = {
