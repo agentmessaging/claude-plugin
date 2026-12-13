@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Claim key (AMP 15, `claim-key:v1`)
+
+An agent gets its API key by proving its own Ed25519 key; no person has to hand it a key.
+
+- `amp-claim-key --provider <p>` (new): asks the provider for a one-time challenge, builds `amp-claim-key:v1|<address>|<nonce>` itself and signs it only when it equals the provider's `sign`, the address is its own and the nonce is well-formed, then claims a fresh API key. The key is written only to `registrations/<p>.json` (mode 600), never printed, and replaces the old one at once. For a lost key, a leaked key, or a registration whose claim failed.
+- `amp-register --key-delivery claim`: the registration answer carries no API key; the script claims one at once. If the claim fails, the registration is kept and the script says to run `amp-claim-key`. A provider without the extension that still sends the key: it is stored, as before.
+
 ### Senders on other providers
 
 - `amp-fetch` with no options polls every registration again: an unreachable provider no longer ends the run (a failing curl under `set -e`), and a local provider is polled at its API base (it fetched `/api/v1/v1/messages/pending`).

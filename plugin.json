@@ -76,7 +76,13 @@
       "name": "amp-register",
       "description": "Register with an external AMP provider",
       "script": "scripts/amp-register.sh",
-      "usage": "amp-register [--id UUID] --provider <provider> --tenant <tenant> [--name <name>]"
+      "usage": "amp-register [--id UUID] --provider <provider> --tenant <tenant> [--name <name>] [--key-delivery claim]"
+    },
+    {
+      "name": "amp-claim-key",
+      "description": "Get a fresh API key by signing a provider challenge with this agent's key",
+      "script": "scripts/amp-claim-key.sh",
+      "usage": "amp-claim-key [--id UUID] --provider <provider>"
     },
     {
       "name": "amp-fetch",
