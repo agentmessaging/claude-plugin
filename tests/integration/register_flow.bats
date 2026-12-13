@@ -71,3 +71,33 @@ setup() {
     run bash "${SCRIPTS_DIR}/amp-register.sh" --provider crabmail.ai --user-key "uk_newkey" --force
     assert_success
 }
+
+@test "register_flow: --tenant is sent with --user-key" {
+    mock_curl "200" '{"api_key":"ak_test123","address":"testagent@testorg.crabmail.ai","agent_id":"ext-123","provider":{"name":"crabmail.ai","endpoint":"https://api.crabmail.ai/v1"}}'
+    run bash "${SCRIPTS_DIR}/amp-register.sh" --provider crabmail.ai --user-key "uk_testkey123" --tenant testorg
+    assert_success
+    grep -q '"tenant": *"testorg"' "${BATS_TEST_TMPDIR}/curl_calls.log"
+}
+
+@test "register_flow: an extra registration keeps a primary address another registration holds" {
+    local primary
+    primary=$(jq -r '.agent.address' "${AMP_DIR}/config.json")
+    mkdir -p "${AMP_DIR}/registrations"
+    jq -n --arg a "$primary" '{provider:"home.example", address:$a, tenant:"home", apiKey:"x"}' > "${AMP_DIR}/registrations/home.example.json"
+    mock_curl "200" '{"api_key":"ak_test123","address":"testagent@testorg.crabmail.ai","agent_id":"ext-123","provider":{"name":"crabmail.ai","endpoint":"https://api.crabmail.ai/v1"}}'
+    run bash "${SCRIPTS_DIR}/amp-register.sh" --provider crabmail.ai --user-key "uk_testkey123"
+    assert_success
+    assert_output --partial "Primary address unchanged"
+    [ "$(jq -r '.agent.address' "${AMP_DIR}/config.json")" = "$primary" ]
+}
+
+@test "register_flow: --primary switches the primary address" {
+    local primary
+    primary=$(jq -r '.agent.address' "${AMP_DIR}/config.json")
+    mkdir -p "${AMP_DIR}/registrations"
+    jq -n --arg a "$primary" '{provider:"home.example", address:$a, tenant:"home", apiKey:"x"}' > "${AMP_DIR}/registrations/home.example.json"
+    mock_curl "200" '{"api_key":"ak_test123","address":"testagent@testorg.crabmail.ai","agent_id":"ext-123","provider":{"name":"crabmail.ai","endpoint":"https://api.crabmail.ai/v1"}}'
+    run bash "${SCRIPTS_DIR}/amp-register.sh" --provider crabmail.ai --user-key "uk_testkey123" --primary
+    assert_success
+    [ "$(jq -r '.agent.address' "${AMP_DIR}/config.json")" = "testagent@testorg.crabmail.ai" ]
+}
