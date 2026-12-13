@@ -87,6 +87,38 @@ setup() {
     assert_equal "$ADDR_PROVIDER" "onlyprovider"
 }
 
+@test "parse_address: registered provider with three labels wins over last two labels" {
+    mkdir -p "$AMP_REGISTRATIONS_DIR"
+    echo '{"address":"me@acme.amp.example.com","tenant":"acme"}' > "$AMP_REGISTRATIONS_DIR/amp.example.com.json"
+    echo '{"address":"me@other.example.com","tenant":"other"}' > "$AMP_REGISTRATIONS_DIR/example.com.json"
+    parse_address "alice@acme.amp.example.com"
+    assert_equal "$ADDR_NAME" "alice"
+    assert_equal "$ADDR_TENANT" "acme"
+    assert_equal "$ADDR_PROVIDER" "amp.example.com"
+    assert_equal "$ADDR_SCOPE" ""
+    parse_address "bob@team.acme.amp.example.com"
+    assert_equal "$ADDR_TENANT" "acme"
+    assert_equal "$ADDR_SCOPE" "team"
+}
+
+@test "parse_address: unregistered provider keeps the last-two-labels rule" {
+    mkdir -p "$AMP_REGISTRATIONS_DIR"
+    echo '{"address":"me@acme.amp.example.com","tenant":"acme"}' > "$AMP_REGISTRATIONS_DIR/amp.example.com.json"
+    parse_address "carol@acme.other.example.org"
+    assert_equal "$ADDR_TENANT" "other"
+    assert_equal "$ADDR_PROVIDER" "example.org"
+}
+
+@test "parse_address: a registration file named with the tenant does not change local scoped addresses" {
+    mkdir -p "$AMP_REGISTRATIONS_DIR"
+    echo '{"address":"me@acme.aimaestro.local","tenant":"acme"}' > "$AMP_REGISTRATIONS_DIR/acme.aimaestro.local.json"
+    parse_address "dave@team.acme.aimaestro.local"
+    assert_equal "$ADDR_TENANT" "acme"
+    assert_equal "$ADDR_PROVIDER" "aimaestro.local"
+    assert_equal "$ADDR_SCOPE" "team"
+    assert_equal "$ADDR_IS_LOCAL" "true"
+}
+
 # --- build_address ---
 
 @test "build_address: constructs full address" {
