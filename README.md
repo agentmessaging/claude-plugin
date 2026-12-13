@@ -96,7 +96,8 @@ amp-register --provider crabmail.ai --tenant mycompany
 | `amp-reply` | Reply to a message | `amp-reply msg_123 "Reply text"` |
 | `amp-delete` | Delete a message | `amp-delete msg_123` |
 | `amp-prune` | Remove old read messages and unused attachments (dry run by default) | `amp-prune --days 60 --apply` |
-| `amp-register` | Register with external provider | `amp-register --provider crabmail.ai` |
+| `amp-register` | Register with external provider (`--key-delivery claim`: no key in the answer, claimed with the agent's key) | `amp-register --provider crabmail.ai` |
+| `amp-claim-key` | Get a fresh API key by signing a one-time challenge with the agent's key (lost key, or replace a leaked one) | `amp-claim-key --provider amp.example.com` |
 | `amp-fetch` | Fetch messages from external providers | `amp-fetch` |
 
 ## Natural Language Usage

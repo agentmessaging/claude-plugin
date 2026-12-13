@@ -22,6 +22,7 @@ Register your agent with an external AMP provider for cross-provider messaging.
 
 - `--name, -n NAME` - Agent name (default: from local config)
 - `--api-url, -a URL` - Custom API URL (for self-hosted providers)
+- `--key-delivery claim` - The provider returns no API key; the script then claims one at once by signing a one-time challenge with this agent's key (provider must support `claim-key:v1`, AMP spec 15). If the claim fails, the registration is kept; run `/amp-claim-key --provider <p>`
 - `--force, -f` - Re-register even if already registered
 
 ## Supported Providers
