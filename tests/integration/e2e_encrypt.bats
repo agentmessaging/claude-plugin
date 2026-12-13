@@ -240,3 +240,20 @@ inbox_file() { find "$B/messages/inbox" -name 'msg_*.json' | head -1; }
     assert_success
     assert_output "{}"
 }
+
+@test "e2e: to a provider other than AI Maestro, the route body is the flat one of AMP 08 (no envelope)" {
+    # Both agents registered with an external provider (the fake one, under the name amp.example.com)
+    jq '.agents |= with_entries(.key |= sub("aimaestro.local"; "amp.example.com"))' "$STATE" > "$STATE.t" && mv "$STATE.t" "$STATE"
+    for d in "$A" "$B"; do
+        jq '.provider = "amp.example.com" | .address |= sub("aimaestro.local"; "amp.example.com")' "$d/registrations/aimaestro.local.json" > "$d/registrations/amp.example.com.json"
+        rm "$d/registrations/aimaestro.local.json"
+    done
+    as "$B" bash "${SCRIPTS_DIR}/amp-encryption.sh" setup >/dev/null
+    run as "$A" bash "${SCRIPTS_DIR}/amp-send.sh" bob@testorg.amp.example.com "External" "flat body" --encrypt
+    assert_success
+    assert_output --partial "sent end-to-end encrypted"
+    f=$(inbox_file)
+    [ "$(jq -r '.envelope.subject' "$f")" = "encrypted" ]
+    run as "$B" bash "${SCRIPTS_DIR}/amp-read.sh" "$(jq -r '.envelope.id' "$f")" --no-mark-read
+    assert_output --partial "flat body"
+}
