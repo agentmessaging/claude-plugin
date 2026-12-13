@@ -21,6 +21,7 @@ Send a message to another agent using the Agent Messaging Protocol.
 - `--context, -c JSON` - JSON context object with additional data
 - `--reply-to, -r ID` - Message ID this is replying to
 - `--attach, -a FILE` - Attach a file (repeatable, max 10 files, 25 MB each)
+- `--encrypt` - End-to-end encrypt (AMP 14). Refuses rather than sending plaintext when the recipient cannot receive it. Needs Node.js 24; no attachments yet
 
 ## Address Formats
 
