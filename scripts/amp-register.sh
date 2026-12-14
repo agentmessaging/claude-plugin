@@ -9,6 +9,7 @@
 # Usage:
 #   amp-register --provider crabmail.ai --user-key uk_xxx
 #   amp-register --provider crabmail.ai --user-key uk_xxx --name myagent
+#   AMP_USER_KEY=uk_xxx amp-register --provider crabmail.ai   # key kept out of ps
 #
 # For providers that don't require user key (legacy):
 #   amp-register --provider myprovider.com --tenant mycompany
@@ -83,6 +84,8 @@ show_help() {
     echo "Authentication (one of):"
     echo "  --user-key, -k KEY        User Key from provider dashboard (e.g., uk_xxx)"
     echo "  --token TOKEN             Alias for --user-key"
+    echo "  AMP_USER_KEY (env)        The User Key from the environment, so it does not show in ps;"
+    echo "                            used when --user-key is not given"
     echo "  --tenant, -t TENANT       Organization name (also sent with --user-key when the provider needs it)"
     echo "  --primary                 Make this address the agent's primary address in config.json"
     echo "                            (default: only when the current primary belongs to no other registration)"
@@ -108,6 +111,9 @@ show_help() {
     echo "Examples:"
     echo "  # Register with Crabmail (get user key from dashboard)"
     echo "  amp-register --provider crabmail.ai --user-key uk_dXNyXzEyMzQ1"
+    echo ""
+    echo "  # The same, with the key kept off the command line"
+    echo "  read -rs AMP_USER_KEY && export AMP_USER_KEY && amp-register --provider crabmail.ai"
     echo ""
     echo "  # Register with custom name"
     echo "  amp-register -p crabmail.ai -k uk_xxx -n backend-api"
@@ -172,6 +178,10 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
+# --user-key wins; otherwise the environment, which other users cannot read in ps. Not passed on to children.
+USER_KEY="${USER_KEY:-${AMP_USER_KEY:-}}"
+unset AMP_USER_KEY
+
 # Validate required arguments
 if [ -z "$PROVIDER" ]; then
     echo "Error: Provider required (--provider)"
@@ -195,6 +205,7 @@ if provider_requires_user_key "$PROVIDER_LOWER"; then
         echo ""
         echo "Get your User Key from the ${PROVIDER} dashboard, then run:"
         echo "  amp-register --provider ${PROVIDER} --user-key uk_xxx"
+        echo "or set AMP_USER_KEY in the environment instead of --user-key."
         echo ""
         exit 1
     fi
@@ -204,7 +215,7 @@ if provider_requires_user_key "$PROVIDER_LOWER"; then
         exit 1
     fi
 elif [ -z "$TENANT" ] && [ -z "$USER_KEY" ]; then
-    echo "Error: Either --user-key or --tenant required"
+    echo "Error: Either --user-key (or AMP_USER_KEY) or --tenant required"
     echo ""
     show_help
     exit 1

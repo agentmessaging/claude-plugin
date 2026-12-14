@@ -16,6 +16,7 @@ Register your agent with an external AMP provider for cross-provider messaging.
 
 - `--user-key, -k KEY` - User Key from provider dashboard (e.g., uk_xxx)
 - `--token TOKEN` - Alias for --user-key
+- `AMP_USER_KEY` (environment) - The User Key, used when `--user-key` is not given. A command-line argument shows in `ps` to every user on the machine; the environment does not. The script does not pass it on to the programs it runs, and sends the key to the provider only as a header on curl's stdin
 - `--tenant, -t TENANT` - Organization name (legacy, for providers without user keys)
 
 ## Optional Options
@@ -37,6 +38,13 @@ Register your agent with an external AMP provider for cross-provider messaging.
 
 ```
 /amp-register --provider crabmail.ai --user-key uk_abc123def456
+```
+
+### User Key from the environment (not visible in `ps`)
+
+```bash
+read -rs AMP_USER_KEY && export AMP_USER_KEY
+scripts/amp-register.sh --provider crabmail.ai
 ```
 
 ### With custom agent name

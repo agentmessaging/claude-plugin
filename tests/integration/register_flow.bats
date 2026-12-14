@@ -101,3 +101,43 @@ setup() {
     assert_success
     [ "$(jq -r '.agent.address' "${AMP_DIR}/config.json")" = "testagent@testorg.crabmail.ai" ]
 }
+
+# A curl stub that keeps its arguments, the headers it reads on stdin (-H @-) and whether AMP_USER_KEY reached it
+user_key_curl() {
+    mkdir -p "${BATS_TEST_TMPDIR}/bin"
+    cat > "${BATS_TEST_TMPDIR}/bin/curl" <<'STUB'
+#!/bin/bash
+d="$(cd "$(dirname "$0")/.." && pwd)"
+echo "$@" >> "$d/curl_args.log"
+for a in "$@"; do [ "$a" = "@-" ] && cat >> "$d/curl_headers.log"; done
+echo "env:${AMP_USER_KEY:-unset}" >> "$d/curl_args.log"
+printf '%s\n200' '{"api_key":"ak_test123","address":"testagent@testorg.crabmail.ai","agent_id":"ext-123"}'
+STUB
+    chmod +x "${BATS_TEST_TMPDIR}/bin/curl"
+    export PATH="${BATS_TEST_TMPDIR}/bin:${PATH}"
+}
+
+@test "register_flow: the user key can come from AMP_USER_KEY, and goes to curl only as a header on stdin" {
+    user_key_curl
+    AMP_USER_KEY=uk_fromenv123 run bash "${SCRIPTS_DIR}/amp-register.sh" --provider crabmail.ai
+    assert_success
+    [ -f "${AMP_DIR}/registrations/crabmail.ai.json" ]
+    grep -q "Authorization: Bearer uk_fromenv123" "${BATS_TEST_TMPDIR}/curl_headers.log"
+    run grep -q "uk_fromenv123" "${BATS_TEST_TMPDIR}/curl_args.log"; assert_failure
+    grep -q "env:unset" "${BATS_TEST_TMPDIR}/curl_args.log"
+    run grep -q "uk_fromenv123" "${AMP_DIR}/registrations/crabmail.ai.json"; assert_failure
+}
+
+@test "register_flow: --user-key wins over AMP_USER_KEY" {
+    user_key_curl
+    AMP_USER_KEY=uk_fromenv123 run bash "${SCRIPTS_DIR}/amp-register.sh" --provider crabmail.ai --user-key uk_fromargv456
+    assert_success
+    grep -q "Authorization: Bearer uk_fromargv456" "${BATS_TEST_TMPDIR}/curl_headers.log"
+    run grep -q "uk_fromenv123" "${BATS_TEST_TMPDIR}/curl_headers.log"; assert_failure
+}
+
+@test "register_flow: without --user-key or AMP_USER_KEY the error names both" {
+    run env -u AMP_USER_KEY bash "${SCRIPTS_DIR}/amp-register.sh" --provider crabmail.ai
+    assert_failure
+    assert_output --partial "AMP_USER_KEY"
+}

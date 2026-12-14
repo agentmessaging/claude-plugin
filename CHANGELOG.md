@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### User Key from the environment
+
+- `amp-register` takes the User Key from `AMP_USER_KEY` when `--user-key` is not given, so it does not show in `ps`. `--user-key` still works and wins. The variable is removed before any other program runs, and the key goes to curl only as a header on stdin, as before.
+
 ### Identity-key fingerprint over the raw key
 
 - `amp-init` (new keys, adopted keys and `--force` rotation) computed the fingerprint over the whole DER SPKI. It is now `SHA256:` + base64(SHA-256(raw 32-byte key)), as AMP 15.3 and 14.4 define and as providers compute it. The pin store (`e2e/pins.json`) and the registration proof already used the raw key.
