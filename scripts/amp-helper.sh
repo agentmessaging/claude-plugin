@@ -903,7 +903,7 @@ keypair_fingerprint() {
     local private_key="$1"
     [ -f "$private_key" ] || return 1
     local fingerprint
-    # Over the raw 32 key bytes (AMP 15.5), the last 32 bytes of the DER SPKI
+    # Over the raw 32 key bytes (AMP 15.3), the last 32 bytes of the DER SPKI
     fingerprint=$($OPENSSL_BIN pkey -in "${private_key}" -pubout -outform DER 2>/dev/null | tail -c 32 | \
                   $OPENSSL_BIN dgst -sha256 -binary | base64 | tr -d '\n')
     [ -n "$fingerprint" ] || return 1
