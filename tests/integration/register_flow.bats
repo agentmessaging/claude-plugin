@@ -6,6 +6,7 @@
 setup() {
     load '../test_helper'
     setup_amp_env
+    unset AMP_USER_KEY
     create_test_config "testagent" "testorg"
     create_test_keys
 }
@@ -100,4 +101,53 @@ setup() {
     run bash "${SCRIPTS_DIR}/amp-register.sh" --provider crabmail.ai --user-key "uk_testkey123" --primary
     assert_success
     [ "$(jq -r '.agent.address' "${AMP_DIR}/config.json")" = "testagent@testorg.crabmail.ai" ]
+}
+
+# A curl stub that keeps its arguments, the headers it reads on stdin (-H @-) and whether AMP_USER_KEY reached it
+user_key_curl() {
+    mkdir -p "${BATS_TEST_TMPDIR}/bin"
+    cat > "${BATS_TEST_TMPDIR}/bin/curl" <<'STUB'
+#!/bin/bash
+d="$(cd "$(dirname "$0")/.." && pwd)"
+echo "$@" >> "$d/curl_args.log"
+for a in "$@"; do [ "$a" = "@-" ] && cat >> "$d/curl_headers.log"; done
+echo "${AMP_USER_KEY:-unset} ${USER_KEY:-unset}" >> "$d/curl_env.log"
+printf '%s\n200' '{"api_key":"ak_test123","address":"testagent@testorg.crabmail.ai","agent_id":"ext-123"}'
+STUB
+    chmod +x "${BATS_TEST_TMPDIR}/bin/curl"
+    export PATH="${BATS_TEST_TMPDIR}/bin:${PATH}"
+}
+
+@test "register_flow: the user key can come from AMP_USER_KEY, and goes to curl only as a header on stdin" {
+    user_key_curl
+    AMP_USER_KEY=uk_fromenv123 run bash "${SCRIPTS_DIR}/amp-register.sh" --provider crabmail.ai
+    assert_success
+    refute_output --partial "uk_fromenv123"
+    [ -f "${AMP_DIR}/registrations/crabmail.ai.json" ]
+    grep -q "Authorization: Bearer uk_fromenv123" "${BATS_TEST_TMPDIR}/curl_headers.log"
+    run grep -q "uk_fromenv123" "${BATS_TEST_TMPDIR}/curl_args.log"; assert_failure
+    run grep -q "uk_fromenv123" "${BATS_TEST_TMPDIR}/curl_env.log"; assert_failure
+    run grep -q "uk_fromenv123" "${AMP_DIR}/registrations/crabmail.ai.json"; assert_failure
+}
+
+@test "register_flow: --user-key wins over AMP_USER_KEY" {
+    user_key_curl
+    AMP_USER_KEY=uk_fromenv123 run bash "${SCRIPTS_DIR}/amp-register.sh" --provider crabmail.ai --user-key uk_fromargv456
+    assert_success
+    grep -q "Authorization: Bearer uk_fromargv456" "${BATS_TEST_TMPDIR}/curl_headers.log"
+    run grep -q "uk_fromenv123" "${BATS_TEST_TMPDIR}/curl_headers.log"; assert_failure
+    run grep -q "uk_fromargv456" "${BATS_TEST_TMPDIR}/curl_env.log"; assert_failure
+}
+
+@test "register_flow: a USER_KEY exported by the caller does not reach child programs" {
+    user_key_curl
+    USER_KEY=uk_callerexport789 run bash "${SCRIPTS_DIR}/amp-register.sh" --provider crabmail.ai --user-key uk_fromargv456
+    assert_success
+    grep -q "^unset unset$" "${BATS_TEST_TMPDIR}/curl_env.log"
+}
+
+@test "register_flow: without --user-key or AMP_USER_KEY the error names both" {
+    run env -u AMP_USER_KEY bash "${SCRIPTS_DIR}/amp-register.sh" --provider crabmail.ai
+    assert_failure
+    assert_output --partial "AMP_USER_KEY"
 }

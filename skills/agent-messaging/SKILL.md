@@ -75,7 +75,7 @@ Old messages and attachments do not expire by themselves. `amp-prune.sh` lists w
 |---|---|
 | "AMP not initialized" | `amp-init.sh --auto` |
 | Lists several agents and asks which | Rerun with `--id <uuid>` from that list |
-| "Not registered with provider" | `amp-register.sh --provider <p> --user-key <k>` (ask the user for the key) |
+| "Not registered with provider" | `amp-register.sh --provider <p> --user-key <k>`, or the key in `AMP_USER_KEY` (ask the user for the key) |
 | "Authentication failed" | The user needs a new User Key from the provider dashboard |
 | API key lost, leaked or rejected (`unauthorized`) | `amp-claim-key.sh --provider <p>`, when the provider supports claim-key:v1. Needs no key from the user |
 | External messages not arriving | `amp-fetch.sh` |
