@@ -805,7 +805,7 @@ if [ "$ROUTE" = "local" ]; then
                 AUTO_PROVIDER_NAME=$(echo "$AUTO_REG_BODY" | jq -r '.provider.name // "aimaestro.local"')
                 AUTO_PROVIDER_ENDPOINT=$(echo "$AUTO_REG_BODY" | jq -r '.provider.endpoint // empty')
                 AUTO_ROUTE_URL=$(echo "$AUTO_REG_BODY" | jq -r '.provider.route_url // empty')
-                AUTO_FINGERPRINT=$(jq -r '.agent.fingerprint // .fingerprint // empty' "$AMP_CONFIG" 2>/dev/null)
+                AUTO_FINGERPRINT=$(amp_own_fingerprint)
 
                 if [ -n "$AUTO_API_KEY" ]; then
                     ensure_amp_dirs
