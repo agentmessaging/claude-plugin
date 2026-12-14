@@ -103,7 +103,7 @@ show_help() {
     echo "  --provider PROVIDER       Send through this registration. An address on a provider this"
     echo "                              agent is not registered with goes through its own provider,"
     echo "                              which forwards it (AMP 06); this picks which one when it has"
-    echo "                              several"
+    echo "                              several. Not used for a local address or with --encrypt"
     echo "  --id UUID                 Operate as this agent (UUID from config.json)"
     echo "  --help, -h                Show this help"
     echo ""
@@ -423,20 +423,33 @@ ROUTE=$(get_message_route "$RECIPIENT")
 # Message Flow"). Order: --provider; the recipient's provider; the only external registration; the one holding the
 # primary address. Never the local (.local) provider unless --provider names it.
 send_registration_for() {
-    local route="$1" f p candidates=() primary=()
-    if [ -n "$VIA_PROVIDER" ]; then
-        is_registered "$VIA_PROVIDER" && { echo "$VIA_PROVIDER"; return 0; }
-        echo "Error: Not registered with provider '${VIA_PROVIDER}' (--provider)" >&2
+    local route="$1" via f p prov addr candidates=() primary=() all=()
+    via=$(printf '%s' "$VIA_PROVIDER" | tr '[:upper:]' '[:lower:]')
+    if [ -n "$via" ] && [[ ! "$via" =~ ^[a-z0-9][a-z0-9.-]*$ ]]; then
+        echo "Error: --provider must be a provider name such as example.com" >&2
         return 1
     fi
-    is_registered "$route" && { echo "$route"; return 0; }
     for f in "${AMP_REGISTRATIONS_DIR}"/*.json; do
         [ -f "$f" ] || continue
-        [[ "$(jq -r '.provider // empty' "$f" 2>/dev/null)" == *.local ]] && continue
         p=$(basename "$f" .json)
+        prov=$(jq -r '.provider // empty' "$f" 2>/dev/null | tr '[:upper:]' '[:lower:]')
+        addr=$(jq -r '.address // empty' "$f" 2>/dev/null)
+        all+=("$p ($addr)")
+        if [ -n "$via" ]; then
+            if [ "$p" = "$via" ] || [ "$prov" = "$via" ]; then echo "$p"; return 0; fi
+            continue
+        fi
+        # The registration with the recipient's provider wins (its file name may carry the tenant)
+        if [ "$p" = "$route" ] || [ "$prov" = "$route" ]; then echo "$p"; return 0; fi
+        [[ "$prov" == *.local || "$p" == *.local || "${addr##*@}" == *.local ]] && continue
         candidates+=("$p")
-        [ -n "$AMP_ADDRESS" ] && [ "$(jq -r '.address // empty' "$f" 2>/dev/null)" = "$AMP_ADDRESS" ] && primary+=("$p")
+        [ -n "$AMP_ADDRESS" ] && [ "$addr" = "$AMP_ADDRESS" ] && primary+=("$p")
     done
+    if [ -n "$via" ]; then
+        echo "Error: Not registered with provider '${via}' (--provider). This agent's registrations:" >&2
+        for p in "${all[@]}"; do echo "  $p" >&2; done
+        return 1
+    fi
     if [ ${#candidates[@]} -eq 1 ]; then echo "${candidates[0]}"; return 0; fi
     if [ ${#primary[@]} -eq 1 ]; then echo "${primary[0]}"; return 0; fi
     if [ ${#candidates[@]} -eq 0 ]; then
@@ -473,19 +486,19 @@ if [ ${#ATTACH_FILES[@]} -gt 0 ]; then
     UPLOAD_API_URL=""
     UPLOAD_API_KEY=""
 
-    # Try local provider registration first (any .local domain)
-    for provider_file in "${AMP_REGISTRATIONS_DIR}"/*.json; do
-        [ -f "$provider_file" ] || continue
-        prov=$(jq -r '.provider // empty' "$provider_file" 2>/dev/null)
-        if [[ "$prov" == *.local ]]; then
-            UPLOAD_API_URL=$(jq -r '.apiUrl // empty' "$provider_file" 2>/dev/null)
-            UPLOAD_API_KEY=$(jq -r '.apiKey // empty' "$provider_file" 2>/dev/null)
-            break
-        fi
-    done
-
-    # Fall back to external provider registration if external route
-    if [ -z "$UPLOAD_API_URL" ] && [ "$ROUTE" != "local" ]; then
+    # A local message uploads to the local provider (any .local domain); an external one to the provider that
+    # sends it, whose attachment URLs the recipient can reach (AMP 06 "Cross-Provider Attachment URLs")
+    if [ "$ROUTE" = "local" ]; then
+        for provider_file in "${AMP_REGISTRATIONS_DIR}"/*.json; do
+            [ -f "$provider_file" ] || continue
+            prov=$(jq -r '.provider // empty' "$provider_file" 2>/dev/null)
+            if [[ "$prov" == *.local ]]; then
+                UPLOAD_API_URL=$(jq -r '.apiUrl // empty' "$provider_file" 2>/dev/null)
+                UPLOAD_API_KEY=$(jq -r '.apiKey // empty' "$provider_file" 2>/dev/null)
+                break
+            fi
+        done
+    else
         REG_FILE="${AMP_REGISTRATIONS_DIR}/${SEND_PROVIDER}.json"
         if [ -f "$REG_FILE" ]; then
             UPLOAD_API_URL=$(jq -r '.apiUrl // empty' "$REG_FILE" 2>/dev/null)

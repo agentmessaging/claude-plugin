@@ -4,7 +4,7 @@
 
 ### Send to another provider through the agent's own provider
 
-- `amp-send` to an address on a provider this agent is not registered with goes to its own provider's `/v1/route` (flat body, signed as the address there), which forwards it (AMP 01 "Cross-Provider Messaging", 06). It used to stop with "Not registered with provider". Order: `--provider` (new), the registration with the recipient's provider, the only external registration, the one holding the primary address; otherwise an error that lists them. The local `*.local` provider is never used for an external recipient unless `--provider` names it. Attachments upload to the same provider. `--encrypt` is unchanged.
+- `amp-send` to an address on a provider this agent is not registered with goes to its own provider's `/v1/route` (flat body, signed as the address there), which forwards it (AMP 01 "Cross-Provider Messaging", 06). It used to stop with "Not registered with provider". Order: `--provider` (new), the registration with the recipient's provider, the only external registration, the one holding the primary address; otherwise an error that lists them. The local `*.local` provider is never used for an external recipient unless `--provider` names it. Attachments of an external message upload to the provider that sends it (they went to a local provider first, whose URLs a recipient elsewhere cannot reach). `amp-reply` sends through the registration the original was sent to, and takes `--provider`. `--encrypt` is unchanged.
 
 ### User Key from the environment
 
