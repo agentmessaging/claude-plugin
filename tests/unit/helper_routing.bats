@@ -79,3 +79,18 @@ setup() {
     api_url=$(echo "$reg" | jq -r '.apiUrl')
     assert_equal "$api_url" "https://api.crabmail.ai"
 }
+
+# --- amp_registration_base ---
+
+@test "amp_registration_base: adds /v1 to a bare apiUrl" {
+    assert_equal "$(amp_registration_base '{"provider":"acme.example","apiUrl":"https://api.acme.example"}')" "https://api.acme.example/v1"
+}
+
+@test "amp_registration_base: an apiUrl that already ends in /v1 gets no second /v1" {
+    assert_equal "$(amp_registration_base '{"provider":"acme.example","apiUrl":"https://api.acme.example/v1"}')" "https://api.acme.example/v1"
+    assert_equal "$(amp_registration_base '{"provider":"acme.example","apiUrl":"https://api.acme.example/v1/"}')" "https://api.acme.example/v1"
+}
+
+@test "amp_registration_base: routeUrl wins" {
+    assert_equal "$(amp_registration_base '{"provider":"acme.example","apiUrl":"https://api.acme.example","routeUrl":"https://api.acme.example/v1/route"}')" "https://api.acme.example/v1"
+}
