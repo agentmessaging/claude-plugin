@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Send to another provider through the agent's own provider
+
+- `amp-send` to an address on a provider this agent is not registered with goes to its own provider's `/v1/route` (flat body, signed as the address there), which forwards it (AMP 01 "Cross-Provider Messaging", 06). It used to stop with "Not registered with provider". Order: `--provider` (new), the registration with the recipient's provider, the only external registration, the one holding the primary address; otherwise an error that lists them. The local `*.local` provider is never used for an external recipient unless `--provider` names it. Attachments upload to the same provider. `--encrypt` is unchanged.
+
 ### User Key from the environment
 
 - `amp-register` takes the User Key from `AMP_USER_KEY` when `--user-key` is not given, so it does not show in `ps`. `--user-key` still works and wins. The variable is removed before any other program runs, and the key goes to curl only as a header on stdin, as before. A `USER_KEY` exported by the caller is no longer passed on to child programs.
