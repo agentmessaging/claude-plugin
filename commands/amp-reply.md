@@ -18,6 +18,7 @@ Reply to a message in your inbox.
 - `--attach, -a FILE` - Attach a file to the reply (can be used multiple times)
 - `--priority, -p PRIORITY` - Override priority (default: same as original)
 - `--type, -t TYPE` - Message type (default: response)
+- `--provider PROVIDER` - Send through this registration (default: the external registration the original was sent to; see `/amp-send`)
 
 ## What It Does
 

@@ -134,3 +134,141 @@ EOF
     echo "$calls" | grep -q '"signature"'
     ! echo "$calls" | grep -q '"envelope"'
 }
+
+# --- A recipient on a provider this agent is not registered with goes through its own provider (AMP 01, 06) ---
+
+# registration <provider> <address> with a routeUrl that names the provider, so the curl log shows which was used
+home_registration() {
+    jq -n --arg p "$1" --arg a "$2" \
+        '{provider: $p, apiUrl: ("https://api." + $p), routeUrl: ("https://api." + $p + "/v1/route"), address: $a, tenant: "acme", apiKey: "k"}' \
+        > "${AMP_DIR}/registrations/$1.json"
+}
+
+@test "send_routing: a foreign recipient goes to the only external registration's /v1/route, flat body" {
+    home_registration "home.example.com" "sender@acme.home.example.com"
+    create_local_registration "http://localhost:99999/api/v1" "local-key"
+    mock_curl "200" '{"id":"msg_ext_abc","status":"queued"}'
+    run bash "${SCRIPTS_DIR}/amp-send.sh" "bob@team.other.net" "Hi" "Hello" 2>&1
+    assert_success
+    assert_output --partial "sent via home.example.com"
+    local calls
+    calls=$(get_curl_calls)
+    echo "$calls" | grep -q "https://api.home.example.com/v1/route"
+    echo "$calls" | grep -q '"to": *"bob@team.other.net"'
+    echo "$calls" | grep -q '"signature"'
+    run grep -q '"envelope"\|localhost:99999' "${BATS_TEST_TMPDIR}/curl_calls.log"; assert_failure
+    # signed and kept as the home address
+    [ "$(jq -r '.envelope.from' "$(find "${AMP_DIR}/messages/sent" -name '*.json' | head -1)")" = "sender@acme.home.example.com" ]
+}
+
+@test "send_routing: a registration at the recipient's provider is still preferred" {
+    home_registration "home.example.com" "sender@acme.home.example.com"
+    home_registration "other.net" "sender@acme.other.net"
+    mock_curl "200" '{"id":"msg_ext_abc","status":"queued"}'
+    run bash "${SCRIPTS_DIR}/amp-send.sh" "bob@team.other.net" "Hi" "Hello" 2>&1
+    assert_success
+    get_curl_calls | grep -q "https://api.other.net/v1/route"
+    run grep -q "api.home.example.com" "${BATS_TEST_TMPDIR}/curl_calls.log"; assert_failure
+}
+
+@test "send_routing: with several external registrations, the one holding the primary address sends" {
+    home_registration "home.example.com" "sender@acme.home.example.com"
+    home_registration "second.example.org" "sender@acme.second.example.org"
+    jq '.agent.address = "sender@acme.second.example.org"' "${AMP_DIR}/config.json" > "${AMP_DIR}/c.json" && mv "${AMP_DIR}/c.json" "${AMP_DIR}/config.json"
+    mock_curl "200" '{"id":"msg_ext_abc","status":"queued"}'
+    run bash "${SCRIPTS_DIR}/amp-send.sh" "bob@team.other.net" "Hi" "Hello" 2>&1
+    assert_success
+    get_curl_calls | grep -q "https://api.second.example.org/v1/route"
+}
+
+@test "send_routing: several external registrations and none primary is an error that lists them" {
+    home_registration "home.example.com" "sender@acme.home.example.com"
+    home_registration "second.example.org" "sender@acme.second.example.org"
+    mock_curl "200" '{"id":"msg_ext_abc","status":"queued"}'
+    run bash "${SCRIPTS_DIR}/amp-send.sh" "bob@team.other.net" "Hi" "Hello"
+    assert_failure
+    assert_output --partial "home.example.com (sender@acme.home.example.com)"
+    assert_output --partial "second.example.org (sender@acme.second.example.org)"
+    assert_output --partial "--provider"
+    [ ! -s "${BATS_TEST_TMPDIR}/curl_calls.log" ]
+}
+
+@test "send_routing: --provider picks the registration that sends" {
+    home_registration "home.example.com" "sender@acme.home.example.com"
+    home_registration "second.example.org" "sender@acme.second.example.org"
+    mock_curl "200" '{"id":"msg_ext_abc","status":"queued"}'
+    run bash "${SCRIPTS_DIR}/amp-send.sh" "bob@team.other.net" "Hi" "Hello" --provider second.example.org 2>&1
+    assert_success
+    get_curl_calls | grep -q "https://api.second.example.org/v1/route"
+    run bash "${SCRIPTS_DIR}/amp-send.sh" "bob@team.other.net" "Hi" "Hello" --provider nowhere.example
+    assert_failure
+    assert_output --partial "Not registered with provider 'nowhere.example'"
+}
+
+@test "send_routing: a foreign recipient never falls back to the local provider" {
+    create_local_registration "http://localhost:99999/api/v1" "local-key"
+    mock_curl "200" '{"id":"msg_ext_abc","status":"queued"}'
+    run bash "${SCRIPTS_DIR}/amp-send.sh" "bob@team.other.net" "Hi" "Hello"
+    assert_failure
+    assert_output --partial "Not registered with provider"
+    [ ! -s "${BATS_TEST_TMPDIR}/curl_calls.log" ]
+}
+
+@test "send_routing: an attachment for a foreign recipient uploads to the sending provider, never the local one" {
+    home_registration "home.example.com" "sender@acme.home.example.com"
+    create_local_registration "http://localhost:99999/api/v1" "local-key"
+    echo "hello" > "${BATS_TEST_TMPDIR}/note.txt"
+    mock_curl "200" '{"id":"msg_ext_abc","status":"queued"}'
+    run bash "${SCRIPTS_DIR}/amp-send.sh" "bob@team.other.net" "Hi" "Hello" --attach "${BATS_TEST_TMPDIR}/note.txt" 2>&1
+    get_curl_calls | grep -q "api.home.example.com"
+    run grep -q "localhost:99999" "${BATS_TEST_TMPDIR}/curl_calls.log"; assert_failure
+}
+
+@test "send_routing: a registration file named with the tenant still counts as the recipient's provider" {
+    home_registration "home.example.com" "sender@acme.home.example.com"
+    jq '.agent.address = "sender@acme.home.example.com"' "${AMP_DIR}/config.json" > "${AMP_DIR}/c.json" && mv "${AMP_DIR}/c.json" "${AMP_DIR}/config.json"
+    jq -n '{provider: "other.net", apiUrl: "https://api.other.net", routeUrl: "https://api.other.net/v1/route", address: "sender@acme.other.net", apiKey: "k"}' \
+        > "${AMP_DIR}/registrations/acme.other.net.json"
+    mock_curl "200" '{"id":"msg_ext_abc","status":"queued"}'
+    run bash "${SCRIPTS_DIR}/amp-send.sh" "bob@team.other.net" "Hi" "Hello" 2>&1
+    assert_success
+    get_curl_calls | grep -q "https://api.other.net/v1/route"
+}
+
+@test "send_routing: a local registration without a provider field is still never used for a foreign recipient" {
+    jq -n '{apiUrl: "http://localhost:99999/api/v1", address: "sender@testorg.aimaestro.local", apiKey: "k"}' \
+        > "${AMP_DIR}/registrations/testorg.aimaestro.local.json"
+    mock_curl "200" '{"id":"msg_ext_abc","status":"queued"}'
+    run bash "${SCRIPTS_DIR}/amp-send.sh" "bob@team.other.net" "Hi" "Hello"
+    assert_failure
+    assert_output --partial "Not registered with provider"
+    [ ! -s "${BATS_TEST_TMPDIR}/curl_calls.log" ]
+}
+
+@test "send_routing: --provider is case-insensitive, refuses a path, and lists the registrations when it misses" {
+    home_registration "home.example.com" "sender@acme.home.example.com"
+    home_registration "second.example.org" "sender@acme.second.example.org"
+    mock_curl "200" '{"id":"msg_ext_abc","status":"queued"}'
+    run bash "${SCRIPTS_DIR}/amp-send.sh" "bob@team.other.net" "Hi" "Hello" --provider SECOND.example.org 2>&1
+    assert_success
+    assert_output --partial "sent via second.example.org"
+    run bash "${SCRIPTS_DIR}/amp-send.sh" "bob@team.other.net" "Hi" "Hello" --provider "../x/registrations/home.example.com"
+    assert_failure
+    assert_output --partial "must be a provider name"
+    run bash "${SCRIPTS_DIR}/amp-send.sh" "bob@team.other.net" "Hi" "Hello" --provider aimaestro.local
+    assert_failure
+    assert_output --partial "home.example.com (sender@acme.home.example.com)"
+}
+
+@test "send_routing: amp-reply leaves from the registration the original was sent to" {
+    home_registration "home.example.com" "sender@acme.home.example.com"
+    home_registration "second.example.org" "sender@acme.second.example.org"
+    create_inbox_message "msg_3000_aa" "bob@team.other.net" "Question" "Hi"
+    local f
+    f=$(find "${AMP_DIR}/messages/inbox" -name 'msg_3000_aa.json')
+    jq '.envelope.to = "sender@acme.second.example.org"' "$f" > "$f.t" && mv "$f.t" "$f"
+    mock_curl "200" '{"id":"msg_ext_abc","status":"queued"}'
+    run bash "${SCRIPTS_DIR}/amp-reply.sh" msg_3000_aa "Answer" --force 2>&1
+    assert_success
+    get_curl_calls | grep -q "https://api.second.example.org/v1/route"
+}
