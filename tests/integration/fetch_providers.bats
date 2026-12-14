@@ -207,7 +207,7 @@ MOCK
     assert_output --partial "No new messages"
     [ "$(cat "${SENDER_DIR}/msg_1706000000_f1.json")" = '{"written_by":"another client"}' ]
     [ "$(cat "${BATS_TEST_TMPDIR}/acks.log")" = "on-disk" ]
-    [ -z "$(find "$SENDER_DIR" -name '.amp-fetch.*')" ]
+    [ -z "$(find "$SENDER_DIR" -name '.amp-new.*')" ]
 }
 
 @test "a provider-assigned id already in the inbox is acked and not written again" {
@@ -240,7 +240,7 @@ MOCK
     assert_output --partial "Fetched 1 new message"
     [ "$(jq -r '.envelope.id' "$(inbox_file msg_1706000000_f1)")" = "msg_1706000000_f1" ]
     [ "$(cat "${BATS_TEST_TMPDIR}/acks.log")" = "on-disk" ]
-    [ -z "$(find "$SENDER_DIR" -name '.amp-fetch.*')" ]
+    [ -z "$(find "$SENDER_DIR" -name '.amp-new.*')" ]
 }
 
 @test "a message that cannot be saved is not acked, so the provider keeps it" {

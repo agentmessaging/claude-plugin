@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### save_to_inbox never replaces a delivered message
+
+- `save_to_inbox` (amp-helper.sh) used to write with `>`, so a second copy of a message replaced the one on disk (a copy another writer made, with its verification record, or one already read, losing its read status). It now uses the same no-clobber write as `amp-fetch` (one shared function, `amp_write_new_file`), and the same "already delivered" check (`amp_already_delivered`: the inbox, `archived/`, `refused/`). A message already present is not written and not recorded again; the function prints a note on stderr, prints the path of the copy on disk, and returns 0. New inbox files are 0600, as `amp-fetch` and E2E intake already write them.
+
 ### amp-fetch never replaces a delivered message
 
 - Another client of the same mailbox (for example a host that pulls the provider queue for its agents) can fetch the same pending message. `amp-fetch` now writes each message to a temp file in the sender folder and hard-links it to its final name, so a file that already exists is never replaced (its verification and local fields stay). A message whose id is already in the inbox (also a provider-assigned id such as a UUID, which the old check missed), or in an `archived/` or `refused/` folder next to it, is acked and not written or announced again; it used to be skipped without an ack and stay at the provider. The ack is sent only after the file is on disk; a message that cannot be saved is not acked, so the provider keeps it for the next fetch.

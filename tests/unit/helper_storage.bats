@@ -53,6 +53,88 @@ setup() {
     assert_equal "$status" "unread"
 }
 
+@test "save_to_inbox: an existing inbox file is not replaced" {
+    # A copy another writer made (or one already read), not in replay_db: its content must stay
+    local msg='{"envelope":{"id":"msg_1000_ee","from":"alice@testorg.aimaestro.local","to":"testagent@testorg.aimaestro.local","subject":"Hi","priority":"normal","signature":null},"payload":{"type":"notification","message":"Hello","context":null}}'
+    local dir="${AMP_INBOX_DIR}/alice_testorg_aimaestro_local"
+    mkdir -p "$dir"
+    echo '{"envelope":{"id":"msg_1000_ee"},"local":{"status":"read"},"security":{"verified_by":"host"}}' > "${dir}/msg_1000_ee.json"
+    local before
+    before=$(cat "${dir}/msg_1000_ee.json")
+
+    run save_to_inbox "$msg" "false"
+    assert_success
+    assert_output --partial "already delivered"
+    assert_output --partial "${dir}/msg_1000_ee.json"
+    assert_equal "$(cat "${dir}/msg_1000_ee.json")" "$before"
+    assert_equal "$(jq -r '.local.status' "${dir}/msg_1000_ee.json")" "read"
+    # Not recorded again in replay_db
+    [ -z "$(grep -F "msg_1000_ee|" "${AMP_DIR}/replay_db" 2>/dev/null)" ]
+}
+
+@test "save_to_inbox: a file written by another writer after the check is kept" {
+    local msg='{"envelope":{"id":"msg_1000_hh","from":"alice@testorg.aimaestro.local","to":"testagent@testorg.aimaestro.local","subject":"Hi","priority":"normal","signature":null},"payload":{"type":"notification","message":"Hello","context":null}}'
+    local dir="${AMP_INBOX_DIR}/alice_testorg_aimaestro_local"
+    mkdir -p "$dir"
+    echo '{"local":{"status":"read"}}' > "${dir}/msg_1000_hh.json"
+    # The check misses it, as when the other writer lands between the check and the write
+    amp_already_delivered() { return 1; }
+
+    run save_to_inbox "$msg" "false"
+    assert_success
+    assert_output --partial "already delivered"
+    assert_equal "$(jq -c '.' "${dir}/msg_1000_hh.json")" '{"local":{"status":"read"}}'
+    [ -z "$(grep -F "msg_1000_hh|" "${AMP_DIR}/replay_db" 2>/dev/null)" ]
+}
+
+@test "save_to_inbox: a failed write returns an error and records nothing" {
+    [ "$(id -u)" = 0 ] && skip "root ignores folder permissions"
+    local msg='{"envelope":{"id":"msg_1000_ii","from":"alice@testorg.aimaestro.local","to":"testagent@testorg.aimaestro.local","subject":"Hi","priority":"normal","signature":null},"payload":{"type":"notification","message":"Hello","context":null}}'
+    local dir="${AMP_INBOX_DIR}/alice_testorg_aimaestro_local"
+    mkdir -p "$dir"
+    chmod 500 "$dir"
+    run save_to_inbox "$msg" "false"
+    chmod 700 "$dir"
+    assert_failure
+    assert_output --partial "could not save"
+    [ ! -e "${dir}/msg_1000_ii.json" ]
+    [ -z "$(grep -F "msg_1000_ii|" "${AMP_DIR}/replay_db" 2>/dev/null)" ]
+}
+
+@test "save_to_inbox: an archived id is not written to the inbox" {
+    local msg='{"envelope":{"id":"msg_1000_ff","from":"alice@testorg.aimaestro.local","to":"testagent@testorg.aimaestro.local","subject":"Hi","priority":"normal","signature":null},"payload":{"type":"notification","message":"Hello","context":null}}'
+    mkdir -p "${AMP_MESSAGES_DIR}/archived/alice_testorg_aimaestro_local"
+    echo '{"envelope":{"id":"msg_1000_ff"},"local":{"status":"archived"}}' > "${AMP_MESSAGES_DIR}/archived/alice_testorg_aimaestro_local/msg_1000_ff.json"
+
+    run save_to_inbox "$msg" "false"
+    assert_success
+    assert_output --partial "already delivered"
+    [ ! -e "${AMP_INBOX_DIR}/alice_testorg_aimaestro_local/msg_1000_ff.json" ]
+    [ -z "$(grep -F "msg_1000_ff|" "${AMP_DIR}/replay_db" 2>/dev/null)" ]
+}
+
+@test "save_to_inbox: a provider-assigned id already in another sender folder is not rewritten" {
+    local id="3f2a9c1e-0b7d-4e55-9a21-6c8d0e4f7b12"
+    local msg='{"envelope":{"id":"'"$id"'","from":"alice@testorg.aimaestro.local","to":"testagent@testorg.aimaestro.local","subject":"Hi","priority":"normal","signature":null},"payload":{"type":"notification","message":"Hello","context":null}}'
+    mkdir -p "${AMP_INBOX_DIR}/other_sender"
+    echo '{"local":{"status":"read"}}' > "${AMP_INBOX_DIR}/other_sender/${id}.json"
+
+    run save_to_inbox "$msg" "false"
+    assert_success
+    [ ! -e "${AMP_INBOX_DIR}/alice_testorg_aimaestro_local/${id}.json" ]
+    assert_equal "$(jq -r '.local.status' "${AMP_INBOX_DIR}/other_sender/${id}.json")" "read"
+}
+
+@test "save_to_inbox: a new message is written and leaves no temp file" {
+    local msg='{"envelope":{"id":"msg_1000_gg","from":"alice@testorg.aimaestro.local","to":"testagent@testorg.aimaestro.local","subject":"Hi","priority":"normal","signature":null},"payload":{"type":"notification","message":"Hello","context":null}}'
+    local result
+    result=$(save_to_inbox "$msg" "false")
+    assert_equal "$result" "${AMP_INBOX_DIR}/alice_testorg_aimaestro_local/msg_1000_gg.json"
+    assert_equal "$(jq -r '.payload.message' "$result")" "Hello"
+    grep -qF "msg_1000_gg|" "${AMP_DIR}/replay_db"
+    [ -z "$(find "$AMP_INBOX_DIR" -name '.amp-new.*')" ]
+}
+
 # --- save_to_sent ---
 
 @test "save_to_sent: creates file in recipient subdirectory" {
