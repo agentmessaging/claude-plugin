@@ -18,6 +18,10 @@
 
 set -e
 
+# The User Key from the environment, taken before any other program starts so none of them inherits it
+_AMP_ENV_USER_KEY="${AMP_USER_KEY:-}"
+unset AMP_USER_KEY
+
 # Pre-source: extract --id to set agent identity before helper resolves it.
 #
 # An explicit --id is the caller naming a specific agent, so it must beat an
@@ -69,6 +73,7 @@ TENANT=""
 NAME=""
 API_URL=""
 USER_KEY=""
+export -n USER_KEY  # a USER_KEY exported by the caller must not reach curl, jq or openssl
 MAKE_PRIMARY=false
 FORCE=false
 KEY_DELIVERY="response"
@@ -113,7 +118,7 @@ show_help() {
     echo "  amp-register --provider crabmail.ai --user-key uk_dXNyXzEyMzQ1"
     echo ""
     echo "  # The same, with the key kept off the command line"
-    echo "  read -rs AMP_USER_KEY && export AMP_USER_KEY && amp-register --provider crabmail.ai"
+    echo "  read -rs k && AMP_USER_KEY=\"\$k\" amp-register --provider crabmail.ai; unset k"
     echo ""
     echo "  # Register with custom name"
     echo "  amp-register -p crabmail.ai -k uk_xxx -n backend-api"
@@ -178,9 +183,9 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
-# --user-key wins; otherwise the environment, which other users cannot read in ps. Not passed on to children.
-USER_KEY="${USER_KEY:-${AMP_USER_KEY:-}}"
-unset AMP_USER_KEY
+# --user-key wins; otherwise the environment, which other users cannot read in ps
+USER_KEY="${USER_KEY:-$_AMP_ENV_USER_KEY}"
+unset _AMP_ENV_USER_KEY
 
 # Validate required arguments
 if [ -z "$PROVIDER" ]; then

@@ -4,7 +4,7 @@
 
 ### User Key from the environment
 
-- `amp-register` takes the User Key from `AMP_USER_KEY` when `--user-key` is not given, so it does not show in `ps`. `--user-key` still works and wins. The variable is removed before any other program runs, and the key goes to curl only as a header on stdin, as before.
+- `amp-register` takes the User Key from `AMP_USER_KEY` when `--user-key` is not given, so it does not show in `ps`. `--user-key` still works and wins. The variable is removed before any other program runs, and the key goes to curl only as a header on stdin, as before. A `USER_KEY` exported by the caller is no longer passed on to child programs.
 
 ### Identity-key fingerprint over the raw key
 
