@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Identity-key fingerprint over the raw key
+
+- `amp-init` (new keys, adopted keys and `--force` rotation) computed the fingerprint over the whole DER SPKI. It is now `SHA256:` + base64(SHA-256(raw 32-byte key)), as AMP 15.3 and 14.4 define and as providers compute it. The pin store (`e2e/pins.json`) and the registration proof already used the raw key.
+- A config written by an earlier version keeps its old value on disk; `amp-identity`, `amp-status`, `get_identity`, `amp-register` and auto-registration read the fingerprint from the key file, and use the stored value only when there is no key. `amp-init`'s duplicate-key check compares keys the same way. The old value stays in `config.json`, `IDENTITY.md` and `registrations/*.json` until `amp-init` or `amp-register` writes them again; nothing compares against it.
+
 ### Claim key (AMP 15, `claim-key:v1`)
 
 An agent gets its API key by proving its own Ed25519 key; no person has to hand it a key.

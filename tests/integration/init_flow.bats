@@ -119,3 +119,17 @@ setup() {
     assert_success
     assert_output --partial "already initialized"
 }
+
+@test "init_flow: a copied key is refused even when the other agent's config holds the old SPKI fingerprint" {
+    local base="${HOME}/.agent-messaging/agents" a="11111111-1111-4111-a111-111111111111" b="22222222-2222-4222-a222-222222222222"
+    AMP_DIR="${base}/${a}"; mkdir -p "${AMP_DIR}/keys"; create_test_keys
+    local old
+    old="SHA256:$(openssl pkey -pubin -in "${AMP_DIR}/keys/public.pem" -outform DER | openssl dgst -sha256 -binary | base64)"
+    jq -n --arg fp "$old" --arg id "$a" '{version:"1.1", agent:{name:"alice", tenant:"myorg", address:"alice@myorg.aimaestro.local", id:$id, fingerprint:$fp}}' > "${AMP_DIR}/config.json"
+    mkdir -p "${base}/${b}/keys" && cp "${AMP_DIR}/keys/"*.pem "${base}/${b}/keys/"
+    jq -n --arg a "$a" --arg b "$b" '{alice:$a, bob:$b}' > "${base}/.index.json"
+    unset AMP_DIR
+    run bash "${SCRIPTS_DIR}/amp-init.sh" --name bob --tenant myorg
+    assert_failure
+    assert_output --partial "same fingerprint as existing agent 'alice'"
+}
