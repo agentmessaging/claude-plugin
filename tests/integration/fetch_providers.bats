@@ -155,3 +155,100 @@ inbox_file() { find "${AMP_DIR}/messages/inbox" -name "${1}.json" | head -1; }
     assert_success
     grep -q "api.zzz.example.com/v1/messages/pending" "${BATS_TEST_TMPDIR}/curl_calls.log"
 }
+
+# --- Never replace a delivered message, and ack only what is on disk -----------------------------------------
+# The provider holds a message until it is acked, so another client of the same mailbox (a host that pulls for its
+# agents) can fetch it too. Whoever has the file on disk acks; nobody replaces the other's file.
+
+relay_setup() {
+    create_test_registration "relay.example.net" "https://api.relay.example.net" k-relay
+    route "api.relay.example.net/v1/messages/pending/" 200 '{}'
+    route "api.relay.example.net/v1/messages/pending" 200 "$(pending_one carol@acme.other.example.org testagent@testorg.relay.example.net '{}' "${1:-msg_1706000000_f1}")"
+    SENDER_DIR="${AMP_DIR}/messages/inbox/carol_acme_other_example_org"
+}
+
+# Wrap the curl mock: on DELETE, note whether the message file is already on disk; when the sender's key is looked up
+# (after the duplicate check, before the write), run $RACE_HOOK, standing in for another client writing the file meanwhile
+wrap_curl() {
+    mkdir -p "${BATS_TEST_TMPDIR}/mockbin"
+    mv "${BATS_TEST_TMPDIR}/bin/curl" "${BATS_TEST_TMPDIR}/mockbin/curl"
+    cat > "${BATS_TEST_TMPDIR}/bin/curl" << 'MOCK'
+#!/bin/bash
+dir="$(cd "$(dirname "$0")/.." && pwd)"
+url=""; for a in "$@"; do case "$a" in http://*|https://*) url="$a" ;; esac; done
+case "$*" in
+    *"-X DELETE"*)
+        if [ -n "$(find "$AMP_DIR/messages/inbox" -name "${url##*/}.json" 2>/dev/null)" ]; then echo on-disk; else echo missing; fi >> "${dir}/acks.log" ;;
+    *agent-messaging.json*|*/agents/resolve/*) if [ -n "$RACE_HOOK" ]; then eval "$RACE_HOOK"; fi ;;
+esac
+exec "${dir}/mockbin/curl" "$@"
+MOCK
+    chmod +x "${BATS_TEST_TMPDIR}/bin/curl"
+}
+
+@test "a file already in the inbox is never replaced, and the message is acked without a second announcement" {
+    relay_setup
+    mkdir -p "$SENDER_DIR"
+    echo '{"written_by":"another client"}' > "${SENDER_DIR}/msg_1706000000_f1.json"
+    run bash "${SCRIPTS_DIR}/amp-fetch.sh"
+    assert_success
+    assert_output --partial "No new messages"
+    [ "$(cat "${SENDER_DIR}/msg_1706000000_f1.json")" = '{"written_by":"another client"}' ]
+    grep -q "DELETE https://api.relay.example.net/v1/messages/pending/msg_1706000000_f1" "${BATS_TEST_TMPDIR}/curl_calls.log"
+}
+
+@test "a file another client writes during the fetch is kept as it is, and the message is acked" {
+    relay_setup
+    wrap_curl
+    mkdir -p "$SENDER_DIR"
+    export RACE_HOOK="echo '{\"written_by\":\"another client\"}' > '${SENDER_DIR}/msg_1706000000_f1.json'"
+    run bash "${SCRIPTS_DIR}/amp-fetch.sh"
+    assert_success
+    assert_output --partial "No new messages"
+    [ "$(cat "${SENDER_DIR}/msg_1706000000_f1.json")" = '{"written_by":"another client"}' ]
+    [ "$(cat "${BATS_TEST_TMPDIR}/acks.log")" = "on-disk" ]
+    [ -z "$(find "$SENDER_DIR" -name '.amp-fetch.*')" ]
+}
+
+@test "a provider-assigned id already in the inbox is acked and not written again" {
+    relay_setup "2f1c9a64-0b7e-4c1d-9a55-3e0f6b8d1c27"
+    mkdir -p "$SENDER_DIR"
+    echo '{"written_by":"another client"}' > "${SENDER_DIR}/2f1c9a64-0b7e-4c1d-9a55-3e0f6b8d1c27.json"
+    run bash "${SCRIPTS_DIR}/amp-fetch.sh"
+    assert_success
+    assert_output --partial "No new messages"
+    [ "$(cat "${SENDER_DIR}/2f1c9a64-0b7e-4c1d-9a55-3e0f6b8d1c27.json")" = '{"written_by":"another client"}' ]
+    grep -q "DELETE https://api.relay.example.net/v1/messages/pending/2f1c9a64-0b7e-4c1d-9a55-3e0f6b8d1c27" "${BATS_TEST_TMPDIR}/curl_calls.log"
+}
+
+@test "an archived message is acked and not written to the inbox again" {
+    relay_setup
+    mkdir -p "${AMP_DIR}/messages/archived/carol_acme_other_example_org"
+    echo '{}' > "${AMP_DIR}/messages/archived/carol_acme_other_example_org/msg_1706000000_f1.json"
+    run bash "${SCRIPTS_DIR}/amp-fetch.sh"
+    assert_success
+    assert_output --partial "No new messages"
+    [ -z "$(inbox_file msg_1706000000_f1)" ]
+    grep -q "DELETE https://api.relay.example.net/v1/messages/pending/msg_1706000000_f1" "${BATS_TEST_TMPDIR}/curl_calls.log"
+}
+
+@test "a new message is written to the inbox before it is acked" {
+    relay_setup
+    wrap_curl
+    run bash "${SCRIPTS_DIR}/amp-fetch.sh"
+    assert_success
+    assert_output --partial "Fetched 1 new message"
+    [ "$(jq -r '.envelope.id' "$(inbox_file msg_1706000000_f1)")" = "msg_1706000000_f1" ]
+    [ "$(cat "${BATS_TEST_TMPDIR}/acks.log")" = "on-disk" ]
+    [ -z "$(find "$SENDER_DIR" -name '.amp-fetch.*')" ]
+}
+
+@test "a message that cannot be saved is not acked, so the provider keeps it" {
+    relay_setup
+    mkdir -p "${AMP_DIR}/messages/inbox"
+    : > "$SENDER_DIR"   # a file where the sender folder should be: the write fails
+    run bash "${SCRIPTS_DIR}/amp-fetch.sh"
+    assert_success
+    assert_output --partial "could not save msg_1706000000_f1"
+    ! grep -q "DELETE" "${BATS_TEST_TMPDIR}/curl_calls.log"
+}

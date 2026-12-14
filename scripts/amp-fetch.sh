@@ -99,6 +99,51 @@ done
 # Require initialization
 require_init
 
+# The provider holds a message until it is acked, so another client of this mailbox (for example a host that pulls
+# for its agents) may fetch the same message. A repeated id is the same message (AMP 12): one already in the inbox,
+# or in an archived/ or refused/ folder kept next to it, has been delivered, and is acked without being written or
+# announced again. (An archived status inside an inbox file, AMP 04, is found by the inbox check.)
+already_delivered() {
+    local d
+    for d in "$AMP_INBOX_DIR" "${AMP_MESSAGES_DIR}/archived" "${AMP_MESSAGES_DIR}/refused"; do
+        find_message_file "$1" "$d" >/dev/null 2>&1 && return 0
+        # A provider-assigned id (a UUID, say) is not one find_message_file accepts; it is safe as a name (checked above)
+        validate_message_id "$1" 2>/dev/null && continue
+        [ -d "$d" ] && [ -n "$(find "$d" -maxdepth 2 -name "${1}.json" 2>/dev/null | head -1)" ] && return 0
+    done
+    return 1
+}
+
+# Create file $1 with stdin's content, never replacing an existing file. The content goes to a temp file in the same
+# folder, which is then hard-linked to the final name: ln refuses an existing name, so a file another writer made
+# first keeps its content. Returns 0 when written, 2 when the file already exists, 1 when the write failed.
+write_new_file() {
+    local final="$1" tmp rc=1
+    tmp=$(mktemp "$(dirname "$final")/.amp-fetch.XXXXXX" 2>/dev/null) || return 1
+    if cat > "$tmp"; then
+        if ln "$tmp" "$final" 2>/dev/null; then
+            rc=0
+        elif [ -e "$final" ]; then
+            rc=2
+        # A filesystem without hard links: mv -n does not replace either (not atomic, but only the fallback)
+        elif mv -n "$tmp" "$final" 2>/dev/null && [ ! -e "$tmp" ]; then
+            rc=0
+        fi
+    fi
+    rm -f "$tmp"
+    return $rc
+}
+
+# Acknowledge receipt on the provider (AMP standard: DELETE /v1/messages/pending/:id). Only once the message is on
+# disk here, so a failed write leaves it at the provider for the next fetch.
+ack_message() {
+    [ "$MARK_AS_FETCHED" = true ] || return 0
+    # msg_id is validated to [a-zA-Z0-9_-] so safe in path segment
+    curl -s --connect-timeout 3 -X DELETE "${API_BASE}/messages/pending/${1}" \
+        -H "Authorization: Bearer ${API_KEY}" \
+        >/dev/null 2>&1 || true
+}
+
 # Get list of providers to fetch from
 if [ -n "$PROVIDER" ]; then
     PROVIDER_LOWER=$(echo "$PROVIDER" | tr '[:upper:]' '[:lower:]')
@@ -195,11 +240,12 @@ for provider in "${PROVIDERS[@]}"; do
                 continue
             fi
 
-            # Check if already exists locally (search flat and sender subdirectories)
-            if find_message_file "${msg_id}" "${AMP_INBOX_DIR}" >/dev/null 2>&1; then
+            # Already delivered here (by this script or another client): ack it, do not write or announce it again
+            if already_delivered "${msg_id}"; then
                 if [ "$VERBOSE" = true ]; then
-                    echo "    Skipping ${msg_id} (already exists)"
+                    echo "    Skipping ${msg_id} (already delivered)"
                 fi
+                ack_message "$msg_id"
                 continue
             fi
 
@@ -279,10 +325,24 @@ for provider in "${PROVIDERS[@]}"; do
             # Save to inbox (use sender subdirectory)
             from_addr=$(echo "$msg" | jq -r '.envelope.from')
             sender_dir=$(sanitize_address_for_path "$from_addr")
-            mkdir -p "${AMP_INBOX_DIR}/${sender_dir}"
-            echo "$msg" > "${AMP_INBOX_DIR}/${sender_dir}/${msg_id}.json"
+            msg_file="${AMP_INBOX_DIR}/${sender_dir}/${msg_id}.json"
+            write_rc=1
+            if mkdir -p "${AMP_INBOX_DIR}/${sender_dir}" 2>/dev/null; then
+                write_rc=0
+                printf '%s\n' "$msg" | write_new_file "$msg_file" || write_rc=$?
+            fi
+            if [ "$write_rc" = 2 ]; then
+                # Another client wrote it between the check above and now: its file stays as it is
+                [ "$VERBOSE" = true ] && echo "    Skipping ${msg_id} (already delivered)"
+                ack_message "$msg_id"
+                continue
+            elif [ "$write_rc" != 0 ]; then
+                # Not acked, so the provider keeps it for the next fetch
+                echo "    Error: could not save ${msg_id} to the inbox; it stays at ${provider}"
+                continue
+            fi
             # AMP 14.6: decrypt and verify now, with this fetch as the receive time (a relay's own time never counts)
-            [ "$msg_encrypted" = true ] && amp_e2e_intake_file "${AMP_INBOX_DIR}/${sender_dir}/${msg_id}.json" --relay
+            [ "$msg_encrypted" = true ] && amp_e2e_intake_file "$msg_file" --relay
 
             if [ "$VERBOSE" = true ]; then
                 subject=$(echo "$msg" | jq -r '.envelope.subject')
@@ -311,13 +371,7 @@ for provider in "${PROVIDERS[@]}"; do
 
             TOTAL_NEW=$((TOTAL_NEW + 1))
 
-            # Acknowledge receipt on provider (AMP standard: DELETE /v1/messages/pending/:id)
-            if [ "$MARK_AS_FETCHED" = true ]; then
-                # msg_id is validated to [a-zA-Z0-9_-] so safe in path segment
-                curl -s --connect-timeout 3 -X DELETE "${API_BASE}/messages/pending/${msg_id}" \
-                    -H "Authorization: Bearer ${API_KEY}" \
-                    >/dev/null 2>&1 || true
-            fi
+            ack_message "$msg_id"
         done < <(echo "$BODY" | jq -c '.messages[]' 2>/dev/null)
 
     elif [ "$HTTP_CODE" = "401" ]; then
