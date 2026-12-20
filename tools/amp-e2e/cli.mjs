@@ -160,7 +160,10 @@ function savePin(address, update) {
   fs.mkdirSync(E2E_DIR, { recursive: true, mode: 0o700 })
   return withLock(PINS + '.lock', () => {
     const pins = readPins()
-    pins[address] = { ...(pins[address] || {}), ...update }
+    const cur = pins[address] || {}
+    // A pin made meanwhile (another intake, amp-helper.sh) is kept, never replaced
+    const keep = cur.identity_fingerprint ? { identity_fingerprint: cur.identity_fingerprint, identity_pinned_at: cur.identity_pinned_at } : {}
+    pins[address] = { ...cur, ...update, ...keep }
     writeAtomic(PINS, JSON.stringify(pins, null, 2) + '\n')
   })
 }
@@ -229,9 +232,7 @@ async function senderKey(msg, input) {
     const k = publicKeyFrom(fs.readFileSync(input.sender_key_file, 'utf8'))
     if (k) return k
   }
-  // Written by the provider that delivered the file; AI Maestro writes the inbox on this host (operator-run).
-  const k = publicKeyFrom(msg.sender_public_key)
-  if (k) return k
+  // Never msg.sender_public_key: a key that came in a message does not verify it or create a pin (07 "Pins and Caches")
   if (input.resolve?.url) {
     try {
       const r = await fetch(input.resolve.url + encodeURIComponent(msg.envelope.from), {
