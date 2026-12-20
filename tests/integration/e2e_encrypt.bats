@@ -202,7 +202,7 @@ inbox_file() { find "$B/messages/inbox" -name 'msg_*.json' | head -1; }
         jq --arg id "msg_1700000000_race${n}" '.envelope.id = $id' "$f" > "$(dirname "$f")/msg_1700000000_race${n}.json"
     done
     rm -f "$f"
-    req=$(jq -nc '{own_addresses: ["bob@testorg.aimaestro.local"], trust_if_verified: "verified"}')
+    req=$(jq -nc --arg k "$A/keys/public.pem" '{own_addresses: ["bob@testorg.aimaestro.local"], trust_if_verified: "verified", sender_key_file: $k}')
     pids=()
     for n in 1 2 3 4 5; do
         ( printf '%s' "$req" | AMP_DIR="$B" node "${SCRIPTS_DIR}/amp-e2e.mjs" intake "$(dirname "$f")/msg_1700000000_race${n}.json" >/dev/null 2>&1 ) 3>&- &
@@ -211,6 +211,21 @@ inbox_file() { find "$B/messages/inbox" -name 'msg_*.json' | head -1; }
     wait "${pids[@]}" || true
     [ "$(cat "$(dirname "$f")"/msg_1700000000_race*.json | jq -s '[.[] | select(.security.e2e.decrypted_at)] | length')" = "1" ]
     [ "$(cat "$(dirname "$f")"/msg_1700000000_race*.json | jq -s '[.[] | select(.security.e2e.error == "replay")] | length')" = "4" ]
+}
+
+@test "e2e: a key that came in the message neither verifies it nor creates a pin (07 Pins and Caches)" {
+    as "$B" bash "${SCRIPTS_DIR}/amp-encryption.sh" setup >/dev/null
+    as "$A" bash "${SCRIPTS_DIR}/amp-send.sh" bob@testorg.aimaestro.local "Carried" "key in the message" --encrypt >/dev/null
+    f=$(inbox_file)
+    jq --arg k "$(cat "$A/keys/public.pem")" '.sender_public_key = $k' "$f" > "$f.t" && mv "$f.t" "$f"
+    rm -f "$B/e2e/pins.json"
+    run bash -c 'printf "%s" "$1" | AMP_DIR="$2" node "$3/amp-e2e.mjs" intake "$4"' _ \
+        '{"own_addresses":["bob@testorg.aimaestro.local"],"trust_if_verified":"verified"}' "$B" "$SCRIPTS_DIR" "$f"
+    [ "$(printf '%s' "$output" | jq -r .status)" = "pending" ]
+    [ "$(jq -r '.["alice@testorg.aimaestro.local"].identity_fingerprint // "none"' "$B/e2e/pins.json" 2>/dev/null || echo none)" = "none" ]
+    [ "$(jq -r '.security.e2e.decrypted_at // "none"' "$f")" = "none" ]
+    run env AMP_DIR="$B" bash -c 'source "$1/amp-helper.sh"; amp_verify_message "$(cat "$2")"; echo "$AMP_VERIFY_STATE"' _ "$SCRIPTS_DIR" "$f"
+    [ "$output" = "UNVERIFIED" ]
 }
 
 @test "e2e: a plaintext message labelled encrypted never shows its text, opened or not" {
