@@ -19,7 +19,8 @@ setup() {
     BODY='{"name":"alice","tenant":"acme","public_key":"x","key_algorithm":"Ed25519"}'
 }
 
-# <mode>: own (201 at once), proof (401, then checks the proof), othername, 409
+# <mode>: own (201 at once), proof (401, then checks the proof), othername, 409,
+#         403 (403 tenant_access_denied, then checks the proof), 403new (403, then invalid_proof)
 stub_provider() {
     local d="${BATS_TEST_TMPDIR}"
     mkdir -p "${d}/bin"
@@ -28,6 +29,7 @@ stub_provider() {
     cat > "${d}/bin/curl" <<'MOCK'
 #!/bin/bash
 d="$(cd "$(dirname "$0")/.." && pwd)"
+for a in "$@"; do case "$a" in */v1/info) printf '{"provider":"acme.aimaestro.local"}'; exit 0 ;; esac; done
 body="" prev=""
 for a in "$@"; do case "$prev" in -d|--data-binary) body="$a" ;; esac; prev="$a"; done
 cat > /dev/null   # headers on stdin
@@ -43,6 +45,8 @@ case "$mode" in
     othername) challenge bob ;;
 esac
 proof=$(printf '%s' "$body" | jq -r '.proof // empty')
+case "$mode" in 403|403new) [ -z "$proof" ] && { printf '{"error":"tenant_access_denied","message":"no"}\n403'; exit 0; } ;; esac
+[ "$mode" = "403new" ] && { printf '{"error":"invalid_proof","message":"no"}\n401'; exit 0; }
 [ -z "$proof" ] && challenge
 # base64url -> bytes: 64 signature bytes, then the timestamp
 b64=$(printf '%s' "$proof" | tr -- '-_' '+/'); while [ $(( ${#b64} % 4 )) -ne 0 ]; do b64="${b64}="; done
@@ -92,4 +96,21 @@ MOCK
     assert_output --partial "name_taken"
     assert_output --partial "409"
     [ "$(wc -l < "${BATS_TEST_TMPDIR}/bodies.log")" -eq 1 ]
+}
+
+@test "register_proof: a 403 tenant_access_denied gets one retry with a proof (AMP 19.4)" {
+    stub_provider 403
+    run amp_register_request "http://p.test/api/v1/register" "$BODY"
+    assert_success
+    assert_output --partial "amp_live_sk_proved"
+    [ "$(wc -l < "${BATS_TEST_TMPDIR}/bodies.log")" -eq 2 ]
+}
+
+@test "register_proof: when the proof after a 403 is refused, the 403 is the answer" {
+    stub_provider 403new
+    run amp_register_request "http://p.test/api/v1/register" "$BODY"
+    assert_output --partial "tenant_access_denied"
+    assert_output --partial "403"
+    refute_output --partial "invalid_proof"
+    [ "$(wc -l < "${BATS_TEST_TMPDIR}/bodies.log")" -eq 2 ]
 }
