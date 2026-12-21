@@ -153,3 +153,16 @@ setup() {
     count=$(echo "$flags" | jq 'length')
     [ "$count" -gt 0 ]
 }
+
+@test "presented_body: pulled mail stored untrusted that verifies on read is external, without the unverified warning" {
+    local msg='{"envelope":{"from":"bruno@acme.example"},"payload":{"message":"hello"},"security":{"trust_level":"untrusted"}}'
+    run presented_body "$msg" "VERIFIED"
+    [[ "$output" == *'trust="external"'* ]]
+    [[ "$output" != *"could not be verified"* ]]
+}
+
+@test "presented_body: pulled mail stored untrusted that is not verified on read keeps the warning" {
+    local msg='{"envelope":{"from":"bruno@acme.example"},"payload":{"message":"hello"},"security":{"trust_level":"untrusted"}}'
+    run presented_body "$msg" "UNVERIFIED"
+    [[ "$output" == *"could not be verified"* ]]
+}
