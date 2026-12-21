@@ -85,6 +85,16 @@ setup() {
     [[ "$output" != *$'\033'* ]] && [[ "$output" != *$'\r'* ]] && [[ "$output" != *$'\177'* ]] && [[ "$output" != *$'\001'* ]]
 }
 
+@test "wrap_content: a closing tag with a space before the slash, or split over two lines, does not survive" {
+    run wrap_content "$(printf 'x < /external-content> y <\n/external-content> z </agent-\nmessage>')" "x@y.example" "external" "[]"
+    assert_output --partial "x &lt; /external-content> y &lt;"
+    assert_output --partial "z &lt;/agent-"
+    # Ours are the only '<' left: the opening and the closing wrapper tag
+    [ "$(printf '%s' "$output" | tr -cd '<' | wc -c | tr -d ' ')" -eq 2 ]
+    assert_line --index 0 --partial '<external-content source="agent"'
+    assert_line '</external-content>'
+}
+
 @test "presented_body: verified text is shown unchanged, wrapper-looking text and all" {
     local msg
     msg=$(jq -n '{envelope:{from:"alice@testorg.aimaestro.local"},payload:{type:"notification",message:"see <external-content> in the docs"},security:{trust_level:"verified"}}')

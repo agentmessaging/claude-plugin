@@ -127,9 +127,9 @@ determine_trust_level() {
 # Content Wrapping
 # =============================================================================
 
-# Wrap content with external-content tags. The content loses its control bytes (tab and newline stay), and any
-# wrapper tag inside it (<external-content, <agent-message, or their closing tags) is written as &lt; so the
-# sender's text can neither pose as a wrapper nor close this one.
+# Wrap content with external-content tags. The content loses its control bytes (tab and newline stay), and every
+# '<' inside it is written as &lt;, so no tag of any spelling (a wrapper, its closing tag, one split over lines)
+# survives: the sender's text can neither pose as a wrapper nor close this one.
 # Args: content, sender_address, trust_level, injection_flags_json
 wrap_content() {
     local content
@@ -163,11 +163,9 @@ ${content}
 EOF
 }
 
-# Args: text. Prints it without control bytes and with every wrapper tag opener written as &lt;
+# Args: text. Prints it without control bytes and with every '<' written as &lt;
 neutralise_wrapper_tags() {
-    printf '%s\n' "$1" | LC_ALL=C tr -d '\001-\010\013-\037\177' | sed -E \
-        -e 's#<(/?[[:space:]]*[Ee][Xx][Tt][Ee][Rr][Nn][Aa][Ll]-[Cc][Oo][Nn][Tt][Ee][Nn][Tt])#\&lt;\1#g' \
-        -e 's#<(/?[[:space:]]*[Aa][Gg][Ee][Nn][Tt]-[Mm][Ee][Ss][Ss][Aa][Gg][Ee])#\&lt;\1#g'
+    printf '%s\n' "$1" | LC_ALL=C tr -d '\001-\010\013-\037\177' | sed 's/</\&lt;/g'
 }
 
 # =============================================================================
