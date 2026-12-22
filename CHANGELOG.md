@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### `amp-download` confirms a file it received
+
+- After the size and digest check it sends `DELETE /v1/attachments/{id}` to the agent's own provider, so the provider deletes the file at once (AMP 08). Only when the attachment's `url` is on that provider's host; the address is built from the registration, never from the message. A provider without this request is not a problem: it deletes the file later by itself.
+
 ### Attachments go to the provider's `/v1/attachments`
 
 - `amp-send --attach` and `amp-download` used `<apiUrl>/attachments/...`. An external provider's `apiUrl` has no `/v1`, so every upload there got `404`. They now build the address as the other commands do (`amp_registration_base`). A `404` also says that the provider does not take attachments.
