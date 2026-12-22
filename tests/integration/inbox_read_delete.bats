@@ -123,3 +123,13 @@ setup() {
     final_count=$(echo "$output" | jq 'length')
     assert_equal "$final_count" "1"
 }
+
+@test "inbox: lists thousands of messages, more paths than one command line takes" {
+    source_amp_helper
+    local d; d="$AMP_INBOX_DIR/$(printf 's%.0s' {1..230})"
+    mkdir -p "$d"
+    # One awk: bats traces every step of a shell loop
+    awk -v d="$d" 'BEGIN { for (i = 1; i <= 6100; i++) { f = d "/msg_2_" i ".json"; printf "{\"envelope\":{\"id\":\"msg_2_%d\",\"timestamp\":\"2026-01-01T00:00:00Z\"},\"local\":{\"status\":\"unread\"}}", i > f; close(f) } }'
+    [ "$(list_inbox unread | jq length)" -eq 6102 ]
+    [ "$(list_inbox all | jq length)" -eq 6102 ]
+}

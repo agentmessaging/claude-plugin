@@ -28,3 +28,35 @@ setup() {
     grep -qx 'https://api.example.com/v1/attachments/upload' "$BATS_TEST_TMPDIR/urls"
     [[ "$output" == *"does not take attachments"* ]]
 }
+
+# curl: takes the upload request, then loses the connection for the first $1 PUTs
+lossy_curl() {
+    mkdir -p "$BATS_TEST_TMPDIR/bin"
+    cat > "$BATS_TEST_TMPDIR/bin/curl" <<SH
+#!/bin/bash
+case "\$*" in
+    *"-X PUT"*) echo put >> "$BATS_TEST_TMPDIR/puts"
+        if [ "\$(wc -l < "$BATS_TEST_TMPDIR/puts")" -le $1 ]; then printf '\n100'; exit 55; fi
+        printf '\n200' ;;
+    *) printf '{"attachment_id":"att_1","upload_url":"https://files.example.com/x","status":"attached","scan_status":"clean"}\n200' ;;
+esac
+SH
+    chmod +x "$BATS_TEST_TMPDIR/bin/curl"
+    echo hi > "$BATS_TEST_TMPDIR/a.txt"
+}
+
+@test "an upload whose connection is lost is sent once more" {
+    lossy_curl 1
+    PATH="$BATS_TEST_TMPDIR/bin:$PATH" run upload_attachment "$BATS_TEST_TMPDIR/a.txt" https://api.example.com/v1 k
+    echo "$output"
+    [ "$status" -eq 0 ]
+    [ "$(wc -l < "$BATS_TEST_TMPDIR/puts")" -eq 2 ]
+}
+
+@test "an upload that loses its connection twice fails and says so" {
+    lossy_curl 9
+    PATH="$BATS_TEST_TMPDIR/bin:$PATH" run upload_attachment "$BATS_TEST_TMPDIR/a.txt" https://api.example.com/v1 k
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"Failed to upload attachment content"* ]]
+    [ "$(wc -l < "$BATS_TEST_TMPDIR/puts")" -eq 2 ]
+}
