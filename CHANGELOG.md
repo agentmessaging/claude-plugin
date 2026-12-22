@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Attachments go to the provider's `/v1/attachments`
+
+- `amp-send --attach` and `amp-download` used `<apiUrl>/attachments/...`. An external provider's `apiUrl` has no `/v1`, so every upload there got `404`. They now build the address as the other commands do (`amp_registration_base`). A `404` also says that the provider does not take attachments.
+
 ### A recipient on a provider with three labels keeps its workspace
 
 - For a provider this agent is not registered with, `parse_address` takes the last two labels as the provider, and `build_address` left out the rest. `alice@acme.amp.example.com` became `alice@amp.example.com`, so mail and replies to it were refused as `recipient_not_found`. The address a message is sent to (`parsed_address`) now keeps every part. Local (`*.aimaestro.local`) addresses are built as before.
