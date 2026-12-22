@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### A recipient on a provider with three labels keeps its workspace
+
+- For a provider this agent is not registered with, `parse_address` takes the last two labels as the provider, and `build_address` left out the rest. `alice@acme.amp.example.com` became `alice@amp.example.com`, so mail and replies to it were refused as `recipient_not_found`. The address a message is sent to (`parsed_address`) now keeps every part. Local (`*.aimaestro.local`) addresses are built as before.
+- The same guess made the sender's key lookup ask the wrong domain, so valid mail from such a provider read as "UNVERIFIED (its provider served none)". Provider discovery now asks for a domain of four, three, then two labels (at most three lookups), never the full domain of the address.
+- Mail whose text the provider wrapped in `<external-content>` after the sender signed it read as "BAD SIGNATURE" once the sender's key was known. The check now also tries the text without that wrapper (the tag with its five known attributes and values, the three known notice lines, the closing tag), and the note says that the provider wrapped it. A changed text still fails, and the text is still shown wrapped.
+
 ### Fetched mail: "same tenant" means the agent's workspace at that provider
 
 - `amp-fetch` compared the sender's tenant with the local `AMP_TENANT`, which has nothing to do with the name of the agent's workspace at an external provider. So mail from a colleague in that workspace was marked `external`, and a stranger whose workspace there had the same name as the local tenant was marked `verified`. It now compares the sender's whole domain with that of the agent's own address at the provider. For a provider that is not `*.local`, the provider must also report the message as `verified` in its `security` block; without that it stays `external`. The signature check is unchanged and still required.

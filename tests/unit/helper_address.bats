@@ -138,3 +138,33 @@ setup() {
     result=$(build_address "bob" "myco" "crabmail.ai")
     assert_equal "$result" "bob@myco.crabmail.ai"
 }
+
+# --- parsed_address: the address a message is sent to ---
+
+@test "parsed_address: an address on an unregistered provider with three labels is kept whole" {
+    parse_address "Carol@acme.amp.example.com"
+    assert_equal "$(parsed_address)" "carol@acme.amp.example.com"
+    parse_address "dana@team.acme.amp.example.com"
+    assert_equal "$(parsed_address)" "dana@team.acme.amp.example.com"
+    parse_address "bob@myco.crabmail.ai"
+    assert_equal "$(parsed_address)" "bob@myco.crabmail.ai"
+}
+
+@test "parsed_address: a scoped address on a registered provider is kept whole" {
+    mkdir -p "$AMP_REGISTRATIONS_DIR"
+    echo '{"address":"me@acme.amp.example.com","tenant":"acme"}' > "$AMP_REGISTRATIONS_DIR/amp.example.com.json"
+    parse_address "bob@team.acme.amp.example.com"
+    assert_equal "$(parsed_address)" "bob@team.acme.amp.example.com"
+}
+
+@test "parsed_address: local addresses are built as before" {
+    parse_address "alice@acme.aimaestro.local"
+    assert_equal "$(parsed_address)" "alice@acme.aimaestro.local"
+    parse_address "bot@myrepo.github.acme.aimaestro.local"
+    assert_equal "$(parsed_address)" "bot@acme.aimaestro.local"
+}
+
+@test "create_message: the envelope, and so the signature, has the whole recipient address" {
+    create_test_config
+    assert_equal "$(create_message "carol@acme.amp.example.com" "Hi" "hello" | jq -r '.envelope.to')" "carol@acme.amp.example.com"
+}
