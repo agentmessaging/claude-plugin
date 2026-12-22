@@ -2916,6 +2916,8 @@ upload_attachment() {
         if [ "$status_http" = "200" ]; then
             scan_status=$(echo "$status_result" | jq -r '.scan_status // "clean"')
             download_url=$(echo "$status_result" | jq -r '.url // .download_url // empty')
+            # The provider's reason, cleaned: it goes to the agent's screen
+            [ "$scan_status" = "rejected" ] && echo "$status_result" | jq -r '.message // empty | gsub("[[:cntrl:]]"; " ") | .[0:300] | select(. != "") | "  The provider refused this file: " + .' >&2
         else
             # Provider may not support polling — leave as pending (don't assume clean)
             break
