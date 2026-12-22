@@ -252,3 +252,36 @@ MOCK
     assert_output --partial "could not save msg_1706000000_f1"
     ! grep -q "DELETE" "${BATS_TEST_TMPDIR}/curl_calls.log"
 }
+
+# --- "same tenant" for fetched mail is the agent's workspace at that provider ---
+
+# Fetch one message from $1 at provider $2 (this agent: $3 there), the provider saying $4; prints the stored trust
+fetched_trust() {
+    jq -n --arg p "$2" --arg a "$3" '{provider: $p, apiUrl: ("https://api." + $p), apiKey: "k", address: $a, tenant: "x"}' > "${AMP_DIR}/registrations/$2.json"
+    route "api.$2/v1/agents/resolve/" 200 "$(resolve_answer "$1")"
+    route "api.$2/v1/messages/pending/" 200 '{}'
+    route "api.$2/v1/messages/pending" 200 "$(pending_one "$1" "$3" "$4")"
+    bash "${SCRIPTS_DIR}/amp-fetch.sh" --provider "$2" >/dev/null || return 1
+    jq -r '.security.trust_level // .security.trust' "$(inbox_file msg_1706000000_f1)"
+}
+
+@test "a colleague in the agent's own workspace at the provider is verified, whatever the local tenant is called" {
+    mkdir -p "${AMP_DIR}/registrations"
+    [ "$(fetched_trust luma@valdez.example.com example.com rook@valdez.example.com '{"security": {"trust": "verified"}}')" = "verified" ]
+}
+
+@test "a colleague the provider no longer counts as one, or says nothing about, stays external" {
+    mkdir -p "${AMP_DIR}/registrations"
+    [ "$(fetched_trust luma@valdez.example.com example.com rook@valdez.example.com '{"security": {"trust": "external"}}')" = "external" ]
+    rm -rf "${AMP_DIR}/messages/inbox"; : > "$ROUTES"
+    [ "$(fetched_trust luma@valdez.example.com example.com rook@valdez.example.com '{}')" = "external" ]
+}
+
+@test "a workspace elsewhere named like the local tenant is a stranger, even when its provider says verified" {
+    mkdir -p "${AMP_DIR}/registrations"
+    # the local tenant of the test agent is testorg
+    [ "$(fetched_trust mallory@testorg.example.com example.com rook@valdez.example.com '{"security": {"trust": "verified"}}')" = "external" ]
+    rm -rf "${AMP_DIR}/messages/inbox"; : > "$ROUTES"
+    # same workspace name as the agent's, on another domain of the same provider
+    [ "$(fetched_trust mallory@valdez.other.example.com example.com rook@valdez.example.com '{"security": {"trust": "verified"}}')" = "external" ]
+}
