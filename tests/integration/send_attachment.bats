@@ -60,3 +60,14 @@ SH
     [[ "$output" == *"Failed to upload attachment content"* ]]
     [ "$(wc -l < "$BATS_TEST_TMPDIR/puts")" -eq 2 ]
 }
+
+@test "a refused file shows the provider's reason" {
+    mkdir -p "$BATS_TEST_TMPDIR/bin"
+    printf '#!/bin/bash\ncase "$*" in *"-X GET"*) printf %%s '"'"'{"scan_status":"rejected","message":"it has a password"}'"'"'; printf "\\n200";; *) printf "{}\\n200";; esac\n' > "$BATS_TEST_TMPDIR/bin/curl"
+    chmod +x "$BATS_TEST_TMPDIR/bin/curl"
+    echo hi > "$BATS_TEST_TMPDIR/a.txt"
+    PATH="$BATS_TEST_TMPDIR/bin:$PATH" run upload_attachment "$BATS_TEST_TMPDIR/a.txt" https://api.example.com/v1 k
+    echo "$output"
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"The provider refused this file: it has a password"* ]]
+}
