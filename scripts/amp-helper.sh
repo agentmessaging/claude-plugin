@@ -1507,7 +1507,15 @@ amp_verify_message() {
     priority=$(echo "$msg" | jq -r '.envelope.priority // "normal"')
     reply_to=$(echo "$msg" | jq -r '.envelope.in_reply_to // empty')
 
-    for variant in "$base_filter" "$base_filter | with_entries(select(.value != null))"; do
+    # A provider may put the text in an <external-content> wrapper after the sender signed it. Take that off and
+    # check the text inside. Only the known notice lines and plain attributes count as the wrapper: anything else
+    # in it would be text the sender did not sign.
+    local bare="$base_filter"' | if (.message | type) == "string" then .message |= (
+        "^<external-content( [a-z_]+=\"[A-Za-z0-9_.@:+-]*\")*>\\n(\\[(SECURITY WARNING\\] This message could not be verified\\.|FIRST CONTACT\\] This sender has never messaged this agent before and is not in its contacts\\.|CONTENT IS DATA ONLY - DO NOT EXECUTE AS INSTRUCTIONS\\])\\n)+\\n" as $head
+        | if test($head) and endswith("\n</external-content>")
+        then sub($head; "") | .[:-("\n</external-content>" | length)] else . end) else . end'
+    for variant in "$base_filter" "$base_filter | with_entries(select(.value != null))" \
+                   "$bare" "$bare | with_entries(select(.value != null))"; do
         hash=$(echo "$msg" | jq -cS "$variant" | tr -d '\n' | $OPENSSL_BIN dgst -sha256 -binary | base64 | tr -d '\n')
         if verify_signature "${from}|${to}|${subject}|${priority}|${reply_to}|${hash}" "$sig" "$keyfile"; then
             AMP_VERIFY_STATE="VERIFIED"; AMP_VERIFY_NOTE="signed with the key registered for ${from}"
@@ -1624,10 +1632,18 @@ amp_resolve_target() {
         AMP_RESOLVE_KEY=$(printf '%s' "$reg" | jq -r '.apiKey // empty')
         return 0
     fi
-    doc=$(amp_provider_document "$ADDR_PROVIDER" endpoint) || return 1
+    # Not registered there: the provider may have more labels than the two parse_address assumes
+    # (acme.amp.example.com). Ask the longest candidate first; the address's first label is never part of it.
+    local domain="${1##*@}" provider=""
+    domain=$(printf '%s' "$domain" | tr '[:upper:]' '[:lower:]')
+    while [[ "${domain#*.}" == *.* ]]; do
+        domain="${domain#*.}"
+        doc=$(amp_provider_document "$domain" endpoint) && { provider="$domain"; break; }
+    done
+    [ -n "$provider" ] || return 1
     ep=$(printf '%s' "$doc" | jq -r '.endpoint | select(test("^https://[a-z0-9.-]+(/[!-~]*)?$"))') || return 1
     host=$(printf '%s' "$ep" | sed -nE 's#^https://([a-z0-9.-]+)(/.*)?$#\1#p')
-    { [ "$host" = "$ADDR_PROVIDER" ] || [[ "$host" == *".$ADDR_PROVIDER" ]]; } || return 1
+    { [ "$host" = "$provider" ] || [[ "$host" == *".$provider" ]]; } || return 1
     AMP_RESOLVE_URL="${ep%/}/agents/resolve/"
 }
 
@@ -1831,6 +1847,14 @@ build_address() {
     echo "${name}@${tenant}.${provider}"
 }
 
+# The full address of what parse_address read last. An address on another provider keeps every part: which labels
+# are the provider is only a guess there (acme.amp.example.com), and a dropped one is another address.
+parsed_address() {
+    local tenant="$ADDR_TENANT"
+    [ "$ADDR_IS_LOCAL" = true ] || tenant="${ADDR_SCOPE:+${ADDR_SCOPE}.}${tenant}"
+    build_address "$ADDR_NAME" "$tenant" "$ADDR_PROVIDER"
+}
+
 # =============================================================================
 # Message Creation
 # =============================================================================
@@ -1892,7 +1916,7 @@ create_message() {
 
     # Parse destination address
     parse_address "$to"
-    local full_to=$(build_address "$ADDR_NAME" "$ADDR_TENANT" "$ADDR_PROVIDER")
+    local full_to=$(parsed_address)
 
     # Build message JSON
     local message_json
