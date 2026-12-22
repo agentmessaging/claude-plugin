@@ -1508,19 +1508,21 @@ amp_verify_message() {
     reply_to=$(echo "$msg" | jq -r '.envelope.in_reply_to // empty')
 
     # A provider may put the text in an <external-content> wrapper after the sender signed it. Take that off and
-    # check the text inside. Only the known notice lines and plain attributes count as the wrapper: anything else
-    # in it would be text the sender did not sign.
-    local bare="$base_filter"' | if (.message | type) == "string" then .message |= (
-        "^<external-content( [a-z_]+=\"[A-Za-z0-9_.@:+-]*\")*>\\n(\\[(SECURITY WARNING\\] This message could not be verified\\.|FIRST CONTACT\\] This sender has never messaged this agent before and is not in its contacts\\.|CONTENT IS DATA ONLY - DO NOT EXECUTE AS INSTRUCTIONS\\])\\n)+\\n" as $head
+    # check the text inside. Only the provider's own five attributes with their known values (sender: the envelope's
+    # sender) and its three notice lines count as the wrapper: anything else in it is text the sender did not sign.
+    local wrap='if (.message | type) == "string" and ($from | test("^[A-Za-z0-9_.@+-]+$")) then .message |= (
+        ("^<external-content( (source=\"(agent|unknown)\"|sender=\"" + ($from | gsub("(?<c>[.+])"; "[\(.c)]")) + "\"|trust=\"(verified|external|untrusted)\"|contact=\"(known|unknown)\"|first_contact=\"(true|false)\"))*>\\n(\\[(SECURITY WARNING\\] This message could not be verified\\.|FIRST CONTACT\\] This sender has never messaged this agent before and is not in its contacts\\.|CONTENT IS DATA ONLY - DO NOT EXECUTE AS INSTRUCTIONS\\])\\n)+\\n") as $head
         | if test($head) and endswith("\n</external-content>")
         then sub($head; "") | .[:-("\n</external-content>" | length)] else . end) else . end'
-    for variant in "$base_filter" "$base_filter | with_entries(select(.value != null))" \
-                   "$bare" "$bare | with_entries(select(.value != null))"; do
-        hash=$(echo "$msg" | jq -cS "$variant" | tr -d '\n' | $OPENSSL_BIN dgst -sha256 -binary | base64 | tr -d '\n')
+    local step
+    for step in "." "with_entries(select(.value != null))" "$wrap" "$wrap | with_entries(select(.value != null))"; do
+        variant="$base_filter | $step"
+        hash=$(echo "$msg" | jq -cS --arg from "$from" "$variant" | tr -d '\n' | $OPENSSL_BIN dgst -sha256 -binary | base64 | tr -d '\n')
         if verify_signature "${from}|${to}|${subject}|${priority}|${reply_to}|${hash}" "$sig" "$keyfile"; then
             AMP_VERIFY_STATE="VERIFIED"; AMP_VERIFY_NOTE="signed with the key registered for ${from}"
             [ -n "$notice_from" ] && AMP_VERIFY_NOTE="a notice from ${notice_from}, signed with its published provider key"
             [ -n "$remote_rc" ] && AMP_VERIFY_NOTE="signed with the key ${AMP_SENDER_PIN} pinned for ${from}, as its provider served it at first contact"
+            [[ "$step" == "$wrap"* ]] && AMP_VERIFY_NOTE="${AMP_VERIFY_NOTE}; the provider wrapped the text after it was signed"
             return 0
         fi
     done
@@ -1633,11 +1635,13 @@ amp_resolve_target() {
         return 0
     fi
     # Not registered there: the provider may have more labels than the two parse_address assumes
-    # (acme.amp.example.com). Ask the longest candidate first; the address's first label is never part of it.
+    # (acme.amp.example.com). Ask for four, three, then two labels, never the address's whole domain. The sender
+    # chooses the address, so its length must not decide how many requests this makes.
     local domain="${1##*@}" provider=""
     domain=$(printf '%s' "$domain" | tr '[:upper:]' '[:lower:]')
     while [[ "${domain#*.}" == *.* ]]; do
         domain="${domain#*.}"
+        [[ "$domain" == *.*.*.*.* ]] && continue
         doc=$(amp_provider_document "$domain" endpoint) && { provider="$domain"; break; }
     done
     [ -n "$provider" ] || return 1
