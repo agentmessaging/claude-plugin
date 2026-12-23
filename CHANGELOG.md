@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### One damaged message file no longer hides the inbox
+
+- `amp-inbox` stopped with a `jq` error when one file in the inbox was not valid JSON. It now shows the other messages and names the damaged file on stderr. When the inbox cannot be read at all, it says so and exits with 1; it never looks empty.
+
 ### `amp-register --link`: join a provider with an approval link, no key
 
 - The agent asks the provider for a link (AMP 17, `device-approval:v1`), prints it with its code and key fingerprint, and ends with exit code 75. The person signs in and approves. The same command again polls, signed with the agent's key, and stores the address and API key. Before, joining needed a User Key that a person had to copy.

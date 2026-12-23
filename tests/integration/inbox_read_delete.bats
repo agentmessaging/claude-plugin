@@ -133,3 +133,14 @@ setup() {
     [ "$(list_inbox unread | jq length)" -eq 6102 ]
     [ "$(list_inbox all | jq length)" -eq 6102 ]
 }
+
+@test "a damaged message file does not hide the others, and a failed read never looks empty" {
+    local d="${AMP_DIR}/messages/inbox/bob_acme"; mkdir -p "$d"
+    printf '{"envelope":{"id":"msg_1_ok","from":"bob@acme.aimaestro.local","to":"a@acme.aimaestro.local","subject":"still here","timestamp":"2026-12-22T10:00:00Z","priority":"normal"},"payload":{"type":"notification","message":"x"},"local":{"status":"unread"}}' > "$d/msg_1_ok.json"
+    printf '{"envelope":' > "$d/msg_2_bad.json"
+    run "${SCRIPTS_DIR}/amp-inbox.sh"
+    [ "$status" -eq 0 ]; [[ "$output" == *"still here"* && "$output" == *"not shown"*"msg_2_bad.json"* ]]
+    mkdir -p "$BATS_TEST_TMPDIR/bin"; printf '#!/bin/bash\nfor a in "$@"; do [ "$a" = -s ] && exit 5; done\nexec "%s" "$@"\n' "$(command -v jq)" > "$BATS_TEST_TMPDIR/bin/jq"; chmod +x "$BATS_TEST_TMPDIR/bin/jq"
+    PATH="$BATS_TEST_TMPDIR/bin:$PATH" run "${SCRIPTS_DIR}/amp-inbox.sh"
+    [ "$status" -eq 1 ]; [[ "$output" == *"NOT empty"* && "$output" != *"No unread"* ]]
+}
