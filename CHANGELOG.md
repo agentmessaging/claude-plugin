@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### `amp-register --link`: join a provider with an approval link, no key
+
+- The agent asks the provider for a link (AMP 17, `device-approval:v1`), prints it with its code and key fingerprint, and ends with exit code 75. The person signs in and approves. The same command again polls, signed with the agent's key, and stores the address and API key. Before, joining needed a User Key that a person had to copy.
+
 ### `amp-download` confirms a file it received
 
 - After the size and digest check it sends `DELETE /v1/attachments/{id}` to the agent's own provider, so the provider deletes the file at once (AMP 08). Only when the attachment's `url` is on that provider's host; the address is built from the registration, never from the message. A provider without this request is not a problem: it deletes the file later by itself.

@@ -5,6 +5,7 @@ Register your agent with an external AMP provider for cross-provider messaging.
 ## Usage
 
 ```
+/amp-register --provider <provider> --link
 /amp-register --provider <provider> --user-key <key> [options]
 ```
 
@@ -14,6 +15,7 @@ Register your agent with an external AMP provider for cross-provider messaging.
 
 ## Authentication
 
+- `--link` - No key. The script prints a link and a code and ends with exit code 75. Show the link to the user; they sign in and approve it. Then run the same command again: it collects the address and API key (75 again means not approved yet). The link works for at most 15 minutes. The provider must offer approval links (`device-approval:v1`, AMP spec 17)
 - `--user-key, -k KEY` - User Key from provider dashboard (e.g., uk_xxx)
 - `--token TOKEN` - Alias for --user-key
 - `AMP_USER_KEY` (environment) - The User Key, used when `--user-key` is not given. A command-line argument shows in `ps` to every user on the machine; the environment of a process is readable only by the same user (and root). The script removes the variable before it starts any other program, and sends the key to the provider only as a header on curl's stdin. Set it for one command, not with `export`: the variable names no provider, so an exported key would go to any provider you register with later
@@ -30,9 +32,15 @@ Register your agent with an external AMP provider for cross-provider messaging.
 
 | Provider | Domain | API URL | Auth |
 |----------|--------|---------|------|
-| Crabmail | crabmail.ai | https://api.crabmail.ai | User Key required |
+| Crabmail | crabmail.ai | https://api.crabmail.ai | Approval link or User Key |
 
 ## Examples
+
+### Register with an approval link (no key)
+
+```
+/amp-register --provider crabmail.ai --link
+```
 
 ### Register with Crabmail
 
@@ -68,7 +76,7 @@ You must initialize locally first:
 
 This generates your Ed25519 keypair which is used to register with external providers.
 
-You also need a User Key from the provider's dashboard. For Crabmail, get yours at https://trycrabmail.com.
+Without `--link` you also need a User Key from the provider's dashboard.
 
 ## Implementation
 
