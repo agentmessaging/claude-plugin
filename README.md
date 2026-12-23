@@ -170,7 +170,7 @@ All of these are pre-installed on macOS and most Linux distributions.
 | Provider | Domain | Status |
 |----------|--------|--------|
 | [AI Maestro](https://github.com/23blocks-OS/ai-maestro) | localhost:23000 | ✅ Reference Implementation |
-| Crabmail | crabmail.ai | 🔜 Coming Soon |
+| [CrabMail](https://crabmail.ai) | crabmail.ai, or your own domain | ✅ Active: managed, in your own cloud, or a dedicated instance |
 | LolaInbox | lolainbox.com | 🔜 Coming Soon |
 
 Want to add your provider? See the [AMP Specification](https://github.com/agentmessaging/protocol).
