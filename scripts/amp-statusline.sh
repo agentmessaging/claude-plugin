@@ -268,7 +268,15 @@ if [ -n "$AGENT_UUID" ]; then
     fi
 
     INBOX_DIR="${AGENTS_BASE}/${AGENT_UUID}/messages/inbox"
-    if [ -d "$INBOX_DIR" ]; then
+    # Reading every message on each render costs seconds of CPU in a big inbox. Keep the count, and count again
+    # only when a message or a folder (a new, moved or deleted message) is newer than the last count.
+    _unread_cache="${AGENTS_BASE}/${AGENT_UUID}/.unread-count"
+    if [ -d "$INBOX_DIR" ] && [ -s "$_unread_cache" ] && \
+       [ -z "$(find "$INBOX_DIR" -newer "$_unread_cache" -print 2>/dev/null | head -n 1)" ] && \
+       [[ "$(cat "$_unread_cache" 2>/dev/null)" =~ ^[0-9]+$ ]]; then
+        UNREAD=$(cat "$_unread_cache")
+    elif [ -d "$INBOX_DIR" ]; then
+        _count_start=$(TZ=UTC0 date +%Y%m%d%H%M.%S)
         # One jq process for the whole inbox (a few if the file list is huge).
         # A file that is not valid JSON makes jq fail, so fall back to counting
         # per file in that case.
@@ -283,6 +291,11 @@ if [ -n "$AGENT_UUID" ]; then
                 STATUS=$(jq -r '.local.status // .metadata.status // "unread"' "$msg_file" 2>/dev/null)
                 [ "$STATUS" = "unread" ] && UNREAD=$((UNREAD + 1))
             done < <(find "$INBOX_DIR" -name '*.json' -type f -print0 2>/dev/null)
+        fi
+        # Dated at the start of the count, so a change made during the count still counts as newer
+        if _unread_tmp=$(mktemp "${_unread_cache}.XXXXXX" 2>/dev/null); then
+            echo "$UNREAD" > "$_unread_tmp" && TZ=UTC0 touch -t "$_count_start" "$_unread_tmp" && \
+                mv "$_unread_tmp" "$_unread_cache" 2>/dev/null || rm -f "$_unread_tmp"
         fi
     fi
 fi
