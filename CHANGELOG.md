@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### The status line starts far fewer processes
+
+- `amp-statusline` ran `jq` once for every value Claude Code sends (16 times per refresh). It now reads them all with one `jq`. What it prints does not change.
+
 ### The status line no longer reads the whole inbox every time
 
 - `amp-statusline` read every message on each render to count the unread ones: seconds of CPU per minute and session with thousands of messages. It now keeps the count (`.unread-count` in the agent's folder) and counts again only when a message was added, changed or deleted.

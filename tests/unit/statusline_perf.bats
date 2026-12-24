@@ -96,3 +96,13 @@ SH
     run line
     assert_line --index 0 --partial "3 unread"
 }
+
+@test "Claude Code's data is read with one jq, and a malformed field does not lose the others" {
+    stub="${BATS_TEST_TMPDIR}/bin"; mkdir -p "$stub"; calls="${BATS_TEST_TMPDIR}/jq-calls"
+    printf '#!/bin/bash\necho x >> "%s"\nexec "%s" "$@"\n' "$calls" "$(command -v jq)" > "$stub/jq"; chmod +x "$stub/jq"
+    unset AMP_AGENT_ID TMUX CLAUDE_AGENT_NAME
+    out=$(echo '{"model":{"display_name":"Opus"},"context_window":{"used_percentage":41.9},"rate_limits":{"five_hour":{"resets_at":5}},"effort":{"level":"high"}}' \
+        | PATH="$stub:$PATH" bash "${SCRIPTS_DIR}/amp-statusline.sh")
+    [[ "$out" == *"Opus | ctx 41% | \$0.00 | effort high"* ]]
+    [ "$(wc -l < "$calls" | tr -d ' ')" = "1" ]
+}
