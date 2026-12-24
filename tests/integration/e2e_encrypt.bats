@@ -272,3 +272,25 @@ inbox_file() { find "$B/messages/inbox" -name 'msg_*.json' | head -1; }
     run as "$B" bash "${SCRIPTS_DIR}/amp-read.sh" "$(jq -r '.envelope.id' "$f")" --no-mark-read
     assert_output --partial "flat body"
 }
+
+# The trust level intake asks for when the signature verifies. Args: from, to, .local block
+intake_trust() {
+    local f="${BATS_TEST_TMPDIR}/trust.json"
+    jq -nc --arg from "$1" --arg to "$2" --argjson local "$3" \
+        '{envelope: {from: $from, to: $to}, payload: {type: "encrypted"}, local: $local}' > "$f"
+    AMP_DIR="$B" bash -c 'source "$1/amp-helper.sh"
+        amp_sender_key_file() { echo /dev/null; }
+        amp_e2e() { jq -r .trust_if_verified >&3; }
+        amp_e2e_intake_file "$2" --relay 3>&1 >/dev/null 2>&1' _ "$SCRIPTS_DIR" "$f"
+}
+
+@test "e2e: only the recipient's own workspace is verified, and a remote provider must say so" {
+    says='{"provider_security": {"trust": "verified"}}'
+    [ "$(intake_trust alice@testorg.aimaestro.local bob@testorg.aimaestro.local null)" = "verified" ]
+    [ "$(intake_trust carol@acme.example.com bob@acme.example.com "$says")" = "verified" ]
+    # Named like the local tenant (testorg), at another provider
+    [ "$(intake_trust mallory@testorg.example.com bob@testorg.aimaestro.local "$says")" = "external" ]
+    # Same workspace, but the provider does not call the sender a colleague (a shared workspace, a removed member)
+    [ "$(intake_trust carol@acme.example.com bob@acme.example.com null)" = "external" ]
+    [ "$(intake_trust carol@acme.example.com bob@acme.example.com '{"provider_security": {"trust": "external"}}')" = "external" ]
+}

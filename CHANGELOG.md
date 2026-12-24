@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Encrypted mail: a workspace of the same name elsewhere is a stranger
+
+- For end-to-end encrypted mail, the scripts compared only the workspace name of the sender with the local one. A sender in a workspace of the same name at another provider was shown as `verified`, without the external-content wrapping. They now compare the whole domain with the address the message was sent to, and a provider other than a `*.local` one must also say `verified`, as for other fetched mail.
+
 ### The status line starts far fewer processes
 
 - `amp-statusline` ran `jq` once for every value Claude Code sends (16 times per refresh). It now reads them all with one `jq`. What it prints does not change.
