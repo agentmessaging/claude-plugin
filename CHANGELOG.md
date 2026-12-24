@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### The status line no longer reads the whole inbox every time
+
+- `amp-statusline` read every message on each render to count the unread ones: seconds of CPU per minute and session with thousands of messages. It now keeps the count (`.unread-count` in the agent's folder) and counts again only when a message was added, changed or deleted.
+
 ### One damaged message file no longer hides the inbox
 
 - `amp-inbox` stopped with a `jq` error when one file in the inbox was not valid JSON. It now shows the other messages and names the damaged file on stderr. When the inbox cannot be read at all, it says so and exits with 1; it never looks empty.

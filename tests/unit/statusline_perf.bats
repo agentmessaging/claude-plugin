@@ -67,3 +67,32 @@ SH
         | COLUMNS=200 bash <(git -C "$PLUGIN_DIR" show HEAD:scripts/amp-statusline.sh))
     [ "$new" = "$old" ]
 }
+
+@test "an unchanged inbox is not read again; a new, read or deleted message is counted at once" {
+    find "$INBOX" -exec touch -t 202001010000 {} +
+    run line
+    assert_line --index 0 --partial "3 unread"
+    # Changed behind its back with an old date: the kept count proves that no message was read
+    echo '{"local":{"status":"read"}}' > "$INBOX/sender one/u1.json"
+    find "$INBOX" -exec touch -t 202001010000 {} +
+    run line
+    assert_line --index 0 --partial "3 unread"
+
+    echo '{"local":{"status":"unread"}}' > "$INBOX/new.json"        # new (u1 is now seen as read): 2 + 1
+    run line
+    assert_line --index 0 --partial "3 unread"
+    echo '{"local":{"status":"read"}}' > "$INBOX/new.json"          # marked read, in place
+    run line
+    assert_line --index 0 --partial "2 unread"
+    rm "$INBOX/sender one/u2.json"                                  # deleted
+    run line
+    assert_line --index 0 --partial "1 unread"
+    [ "$(find "$(dirname "$INBOX")/.." -maxdepth 1 -name '.unread-count*' | wc -l | tr -d ' ')" = "1" ]
+}
+
+@test "a damaged kept count is ignored" {
+    run line
+    echo 'x' > "$INBOX/../../.unread-count"
+    run line
+    assert_line --index 0 --partial "3 unread"
+}
