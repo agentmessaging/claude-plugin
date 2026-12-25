@@ -314,3 +314,11 @@ fetched_trust() {
     grep -q 'agents/me' "${BATS_TEST_TMPDIR}/curl_calls.log"
     [ "$(jq -r .address "${AMP_DIR}/registrations/example.com.json")" = "pal@agents.example.com" ]
 }
+
+@test "a sender at our own provider is untrusted when that provider says so" {
+    mkdir -p "${AMP_DIR}/registrations"
+    # The provider serves another key than the one that signed
+    $OPENSSL_BIN genpkey -algorithm Ed25519 2>/dev/null | $OPENSSL_BIN pkey -pubout -out "${SENDER_KEYS}/public.pem" 2>/dev/null
+    [ "$(fetched_trust luma@agents.example.com example.com rook@agents.example.com '{"security": {"trust": "untrusted"}}')" = "untrusted" ]
+    [ "$(jq -r .local.signature_verified "$(inbox_file msg_1706000000_f1)")" = "false" ]
+}
