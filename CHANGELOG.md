@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### An agent that moved to another workspace of its provider keeps working
+
+- When the owner moves an agent to their own workspace (AMP 22.5.6), `amp-fetch` learns the new address from the provider (`GET /v1/agents/me`: once an hour, and at once when mail comes for an address it does not know). Encrypted mail to the former address is still opened, and `amp-reply` answers it through the same provider, from the new address. Before, the agent kept sending from the former address, which the provider refuses.
+
 ### Encrypted mail: a workspace of the same name elsewhere is a stranger
 
 - For end-to-end encrypted mail, the scripts compared only the workspace name of the sender with the local one. A sender in a workspace of the same name at another provider was shown as `verified`, without the external-content wrapping. They now compare the whole domain with the address the message was sent to, and a provider other than a `*.local` one must also say `verified`, as for other fetched mail.

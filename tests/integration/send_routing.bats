@@ -272,3 +272,17 @@ home_registration() {
     assert_success
     get_curl_calls | grep -q "https://api.second.example.org/v1/route"
 }
+
+@test "send_routing: amp-reply to mail for a former address leaves from the current one, through the same provider" {
+    home_registration "home.example.com" "sender@acme.home.example.com"
+    home_registration "second.example.org" "sender@acme.second.example.org"
+    local reg="${AMP_DIR}/registrations/second.example.org.json" f
+    jq '.formerAddresses = ["sender@agents.second.example.org"]' "$reg" > "$reg.t" && mv "$reg.t" "$reg"
+    create_inbox_message "msg_3000_ab" "bob@team.other.net" "Question" "Hi"
+    f=$(find "${AMP_DIR}/messages/inbox" -name 'msg_3000_ab.json')
+    jq '.envelope.to = "sender@agents.second.example.org"' "$f" > "$f.t" && mv "$f.t" "$f"
+    mock_curl "200" '{"id":"msg_ext_abc","status":"queued"}'
+    run bash "${SCRIPTS_DIR}/amp-reply.sh" msg_3000_ab "Answer" --force 2>&1
+    assert_success
+    get_curl_calls | grep -q "https://api.second.example.org/v1/route"
+}

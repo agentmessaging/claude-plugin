@@ -285,3 +285,32 @@ fetched_trust() {
     # same workspace name as the agent's, on another domain of the same provider
     [ "$(fetched_trust mallory@valdez.other.example.com example.com rook@valdez.example.com '{"security": {"trust": "verified"}}')" = "external" ]
 }
+
+# --- a mailbox that moved to another workspace of its provider (AMP 22.5.6) ---
+
+@test "after a move the registration learns the new address and keeps the former one; other providers' addresses do not count" {
+    create_test_registration "example.com" "https://api.example.com" k1 pal agents
+    route "api.example.com/v1/agents/me" 200 '{"address": "pal@acme.example.com", "former_addresses": ["pal@agents.example.com", "pal@evil.example.net"]}'
+    route "api.example.com/v1/messages/pending" 200 '{"messages":[]}'
+    # An empty mailbox: the hourly question is enough, since an agent also has to send from the new address
+    run bash "${SCRIPTS_DIR}/amp-fetch.sh"
+    assert_success
+    [ "$(jq -c '[.address, .tenant, .formerAddresses, .apiKey]' "${AMP_DIR}/registrations/example.com.json")" = '["pal@acme.example.com","acme",["pal@agents.example.com"],"k1"]' ]
+    [ "$(amp_own_addresses_json | jq -c 'map(select(endswith("example.com")))')" = '["pal@acme.example.com","pal@agents.example.com"]' ]
+    bash "${SCRIPTS_DIR}/amp-fetch.sh"
+    [ "$(grep -c 'agents/me' "${BATS_TEST_TMPDIR}/curl_calls.log")" = 1 ]
+    # The key is not on curl's command line for this question
+    ! grep 'agents/me' "${BATS_TEST_TMPDIR}/curl_calls.log" | grep -q k1
+}
+
+@test "mail to an address not known here asks the provider at once; an address elsewhere is never taken over" {
+    create_test_registration "example.com" "https://api.example.com" k1 pal agents
+    : > "${AMP_DIR}/registrations/.example.com.address-checked"
+    route "api.example.com/v1/agents/me" 200 '{"address": "pal@acme.example.net"}'
+    route "api.example.com/v1/agents/resolve/" 200 "$(resolve_answer zoe@agents.example.com)"
+    route "api.example.com/v1/messages/pending/" 200 '{}'
+    route "api.example.com/v1/messages/pending" 200 "$(pending_one zoe@agents.example.com pal@acme.example.com)"
+    bash "${SCRIPTS_DIR}/amp-fetch.sh"
+    grep -q 'agents/me' "${BATS_TEST_TMPDIR}/curl_calls.log"
+    [ "$(jq -r .address "${AMP_DIR}/registrations/example.com.json")" = "pal@agents.example.com" ]
+}
