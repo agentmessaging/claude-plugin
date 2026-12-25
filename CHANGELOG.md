@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Mail its own provider calls untrusted is untrusted here too
+
+- `amp-fetch` counted every sender at the registered provider as checked, also when that provider said the signature was missing or wrong (`security.trust: "untrusted"`). Such mail is now stored as untrusted, unless the signature verifies here.
+
 ### An agent that moved to another workspace of its provider keeps working
 
 - When the owner moves an agent to their own workspace (AMP 22.5.6), `amp-fetch` learns the new address from the provider (`GET /v1/agents/me`: once an hour, and at once when mail comes for an address it does not know). Encrypted mail to the former address is still opened, and `amp-reply` answers it through the same provider, from the new address. Before, the agent kept sending from the former address, which the provider refuses.

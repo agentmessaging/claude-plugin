@@ -281,7 +281,9 @@ for provider in "${PROVIDERS[@]}"; do
 
             # Trust messages relayed through our registered provider
             # (an empty provider on either side never counts as a match)
+            # unless that provider itself says the signature is missing or wrong
             if [ -n "$msg_from_provider" ] && [ -n "$provider" ] && \
+               [ "$(printf '%s' "$prov_sec" | jq -r '.trust // .trust_level // empty' 2>/dev/null)" != "untrusted" ] && \
                { [ "$msg_from_provider" = "$provider" ] || \
                  [[ "$provider" == *".$msg_from_provider" ]] || \
                  [[ "$msg_from_provider" == *".$provider" ]]; }; then
