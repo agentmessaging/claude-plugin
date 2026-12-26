@@ -273,7 +273,7 @@ home_registration() {
     get_curl_calls | grep -q "https://api.second.example.org/v1/route"
 }
 
-@test "send_routing: amp-reply to mail for a former address leaves from the current one, through the same provider" {
+@test "send_routing: amp-reply answers from the agent's second address when the mail was sent to it, and signs it" {
     home_registration "home.example.com" "sender@acme.home.example.com"
     home_registration "second.example.org" "sender@acme.second.example.org"
     local reg="${AMP_DIR}/registrations/second.example.org.json" f
@@ -284,5 +284,29 @@ home_registration() {
     mock_curl "200" '{"id":"msg_ext_abc","status":"queued"}'
     run bash "${SCRIPTS_DIR}/amp-reply.sh" msg_3000_ab "Answer" --force 2>&1
     assert_success
+    get_curl_calls | grep "https://api.second.example.org/v1/route" | grep -Eq '"from": *"sender@agents.second.example.org"'
+    # Signed for that address: the signature is over from|to|...
+    f=$(find "${AMP_DIR}/messages/sent" -name '*.json' | head -1)
+    [ "$(jq -r '.envelope.from' "$f")" = "sender@agents.second.example.org" ]
+    source_amp_helper
+    local data; data="$(jq -r '.envelope | [.from, .to, .subject, .priority, (.in_reply_to // "")] | join("|")' "$f")|$(jq -cS '.payload' "$f" | tr -d '\n' | $OPENSSL_BIN dgst -sha256 -binary | base64 | tr -d '\n')"
+    verify_signature "$data" "$(jq -r '.envelope.signature' "$f")" "${AMP_DIR}/keys/public.pem"
+    # Mail to the main address: no 'from' in the request
+    : > "${BATS_TEST_TMPDIR}/curl_calls.log"
+    create_inbox_message "msg_3001_ab" "bob@team.other.net" "Question" "Hi"
+    f=$(find "${AMP_DIR}/messages/inbox" -name 'msg_3001_ab.json')
+    jq '.envelope.to = "sender@acme.second.example.org"' "$f" > "$f.t" && mv "$f.t" "$f"
+    run bash "${SCRIPTS_DIR}/amp-reply.sh" msg_3001_ab "Answer" --force 2>&1
+    assert_success
     get_curl_calls | grep -q "https://api.second.example.org/v1/route"
+    ! get_curl_calls | grep -q '"from"'
+}
+
+@test "send_routing: amp-send --from takes only the agent's own addresses at that provider" {
+    home_registration "home.example.com" "sender@acme.home.example.com"
+    mock_curl "200" '{"id":"msg_ext_abc","status":"queued"}'
+    run bash "${SCRIPTS_DIR}/amp-send.sh" "bob@team.other.net" "Hi" "Hello" --from "ceo@acme.home.example.com" 2>&1
+    assert_failure
+    assert_output --partial "is not an address of this agent"
+    ! get_curl_calls | grep -q "/v1/route"
 }
