@@ -228,6 +228,10 @@ if [ "$msg_type" = "encrypted" ] || [ "$(echo "$MESSAGE" | jq -r '.security.e2e.
         e2e_unknown=$(echo "$MESSAGE" | jq -r '(.security.e2e.unknown_keys // []) | join(", ")')
         [ -n "$e2e_unknown" ] && echo "Also readable by keys this agent does not know: ${e2e_unknown}"
     fi
+elif [ "$(echo "$MESSAGE" | jq -r '.security.e2e.error // empty')" = "encryption_required" ]; then
+    echo "Encrypted: NO, and this sender has an encryption channel with you; the content is not shown"
+elif [ "$(echo "$MESSAGE" | jq -r '.security.e2e.encrypted == false')" = "true" ]; then
+    echo "Encrypted: no (sent before your encryption channel with this sender started, or after it ended)"
 fi
 
 if [ -n "$in_reply_to" ]; then

@@ -7,7 +7,7 @@
 set -euo pipefail
 
 SDK_REPO="https://github.com/agentmessaging/sdk-typescript.git"
-SDK_COMMIT="ae056dfa473dea1e0e55b09522c15292fe028575"
+SDK_COMMIT="79b77e4a4bb8ea2e79a540d9db3a272528e85c17"
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$ROOT"
