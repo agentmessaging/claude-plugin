@@ -3,6 +3,8 @@
 //   node amp-e2e.mjs ensure                   make sure this agent has a current encryption key and binding
 //   node amp-e2e.mjs intake <file> [--relay]  decrypt and verify an inbox file at intake (14.6), in place
 //   node amp-e2e.mjs seal                     verify the recipient's keys, pick one (14.3.3), seal (14.5)
+//   node amp-e2e.mjs channel <action>         encryption channels (14.18): sync, sync-due, ask, accept, end,
+//                                             allow-plain, trust-key
 //
 // Input is JSON on stdin, output is one JSON object on stdout. Exit 0 on success, 2 on a refusal or a
 // failed check (the JSON says which), 1 on a usage or I/O error. AMP_DIR names the agent's folder.
@@ -59,8 +61,8 @@ const readStdin = () => {
   return s.trim() ? JSON.parse(s) : {}
 }
 
-/** A lock file created with O_EXCL; one older than a minute is taken to be left by a crash. */
-async function withLock(lockFile, fn) {
+/** A lock file created with O_EXCL; one older than `staleMs` is taken to be left by a crash. */
+async function withLock(lockFile, fn, staleMs = 60_000) {
   for (let i = 0; ; i++) {
     try {
       fs.writeFileSync(lockFile, String(process.pid), { flag: 'wx', mode: 0o600 })
@@ -68,7 +70,7 @@ async function withLock(lockFile, fn) {
     } catch (e) {
       if (e.code !== 'EEXIST') throw e
       try {
-        if (Date.now() - fs.statSync(lockFile).mtimeMs > 60_000) fs.rmSync(lockFile, { force: true })
+        if (Date.now() - fs.statSync(lockFile).mtimeMs > staleMs) fs.rmSync(lockFile, { force: true })
       } catch {}
       if (i >= 100) throw new Error(`busy: ${lockFile}`)
       await new Promise((r) => setTimeout(r, 50))
@@ -347,6 +349,17 @@ async function seal() {
   if (sel.action === 'pin_conflict') refuse('pin_conflict', `${to}: ${sel.reason}. Not sent, and not sent in plaintext: check with the recipient's operator`)
 
   const recipient = verified.find((v) => v.value.fingerprint === sel.binding.fingerprint)
+  // 14.18.2: in a channel, the key the peer signed in its statement, or a later one
+  const channel = readChannels().pairs[`${i.from}|${to}`]?.active
+  if (channel) {
+    const signed = channel.ask.from === to ? channel.ask : channel.accept
+    const signedKey = verified.find((v) => v.value.fingerprint === signed.from_encryption_fingerprint)?.value
+    const made = Date.parse(sel.binding.created_at)
+    if (signed.from_identity_fingerprint !== idFp) refuse('identity_conflict', `${to} now has another identity key than in the channel`)
+    if (sel.binding.fingerprint !== signed.from_encryption_fingerprint && made < Date.parse(signed.at) && !(signedKey && made > Date.parse(signedKey.created_at))) {
+      refuse('pin_conflict', `${to}: the key its provider serves is older than the one it signed for this channel. Not sent`)
+    }
+  }
   let r
   try {
     r = await E.seal({
@@ -383,6 +396,422 @@ async function seal() {
   }
 }
 
+// ---------------------------------------------------------------------------
+// Encryption channels (14.18): e2e/channels.json
+//   pairs["<own address>|<peer>"]: { active?: {channel_id, ask, accept}, over?: {channel_id, ended_by},
+//     asked: [{channel_id, incoming, approved, waited, wanted, expires_at}],
+//     periods: [{channel_id, from, until?}] }   seconds; plaintext the peer sent inside one is not shown (14.18.2)
+//   ended[channel_id]: who ended it. Never taken as active again
+//   providers[base]: { checked, me_checked }   ms
+// `over`: a channel ended, and the operator has not yet allowed plaintext to that address (14.18.3).
+// stdin: { base, api_key, own: [addresses at this provider], from?, peer?, confirm? }
+// ---------------------------------------------------------------------------
+
+const CHANNELS = path.join(E2E_DIR, 'channels.json')
+const HOUR = 3_600_000
+const CLOCK_SKEW = 5 * 60_000
+const secs = (iso) => Math.floor(Date.parse(iso) / 1000)
+const readChannels = () => ({ pairs: {}, ended: {}, providers: {}, ...readJson(CHANNELS, {}) })
+const pairOf = (state, own, peer) => (state.pairs[`${own}|${peer}`] ??= { asked: [], periods: [] })
+
+/** Change channels.json under its lock. `fn` is synchronous, so a lock older than 3 s was left by a crash. */
+function changeChannels(fn) {
+  fs.mkdirSync(E2E_DIR, { recursive: true, mode: 0o700 })
+  return withLock(
+    CHANNELS + '.lock',
+    () => {
+      const state = readChannels()
+      const r = fn(state)
+      writeAtomic(CHANNELS, JSON.stringify(state, null, 2) + '\n')
+      return r
+    },
+    3_000,
+  )
+}
+
+/** One call to the provider with the agent's API key. `skewed`: this computer's clock is more than 5 minutes off. */
+async function api(i, method, route, body) {
+  const r = await fetch(i.base + route, {
+    method,
+    headers: { ...(i.api_key ? { Authorization: `Bearer ${i.api_key}` } : {}), ...(body ? { 'Content-Type': 'application/json' } : {}) },
+    ...(body ? { body: JSON.stringify(body) } : {}),
+    redirect: 'error',
+    signal: AbortSignal.timeout(10_000),
+  })
+  const date = Date.parse(r.headers.get('date') || '')
+  const text = await r.text()
+  let json = {}
+  try {
+    json = JSON.parse(text) ?? {}
+  } catch {}
+  return { status: r.status, json, skewed: Number.isFinite(date) && Math.abs(Date.now() - date) > CLOCK_SKEW }
+}
+const apiError = (r) => refuse(r.json.error || `http_${r.status}`, `${r.json.message || `the provider answered HTTP ${r.status}`}${r.json.details?.reason ? ` (${r.json.details.reason})` : ''}`)
+
+const supportsChannels = async (i) => ((await api(i, 'GET', '/info')).json.capabilities || []).includes('e2ee-channels:v1')
+
+/** The peer's identity key as its provider serves it, held against the pin. */
+async function peerIdentity(i, peer) {
+  let r
+  try {
+    r = await api(i, 'GET', '/agents/resolve/' + encodeURIComponent(peer))
+  } catch (e) {
+    return { problem: `could not look up ${peer}: ${e.message}`, retry: true }
+  }
+  const key = r.status === 200 ? publicKeyFrom(r.json.public_key) : null
+  if (!key || key.asymmetricKeyType !== 'ed25519') return { problem: `could not get the identity key of ${peer} (HTTP ${r.status})`, retry: true }
+  const fp = E.fingerprint(key)
+  const pinned = readPins()[peer]?.identity_fingerprint
+  if (pinned && pinned !== fp) return { problem: `${peer} now has another identity key (${fp}); it was pinned to ${pinned}`, conflict: true, fp, pinned }
+  return { key, fp, pinned }
+}
+const pinIdentity = (peer, id) => (id.pinned ? undefined : savePin(peer, { identity_fingerprint: id.fp, identity_pinned_at: utc(Date.now()) }))
+
+/** Publish this agent's keys, as `amp-encryption setup` does. */
+const publish = (i, e) => api(i, 'PATCH', '/agents/me', { encryption_keys: e.encryption_keys, encryption_policy: e.encryption_policy })
+
+/** Check a statement made by `from`; `own` says which side this agent is. */
+function checkStatement(s, { own, ownKey, peer, id, ask }) {
+  const mine = s?.from === own
+  return E.verifyChannelStatement(s, {
+    identityPublicKey: mine ? ownKey : id.key,
+    from: mine ? own : peer,
+    to: mine ? peer : own,
+    toIdentityFingerprint: mine ? id.fp : E.fingerprint(ownKey),
+    now: new Date(),
+    ...(ask ? { ask } : {}),
+  })
+}
+const ownIdentity = () => crypto.createPublicKey(identityPrivateKey())
+const ownSide = (c) => (c.ask?.from === c.peer ? c.ask.to : c.ask?.from)
+
+async function listChannels(i) {
+  const all = []
+  let cursor = ''
+  for (let page = 0; page < 100; page++) {
+    const r = await api(i, 'GET', '/agents/me/channels' + (cursor ? `?cursor=${encodeURIComponent(cursor)}` : ''))
+    if (r.status !== 200 || !Array.isArray(r.json.channels)) apiError(r)
+    all.push(...r.json.channels.filter((c) => typeof c?.channel_id === 'string' && typeof c.peer === 'string'))
+    if (!r.json.has_more) return { all, skewed: r.skewed }
+    if (!r.json.cursor || r.json.cursor === cursor) break
+    cursor = r.json.cursor
+  }
+  throw new Error('the provider did not give the whole list of channels')
+}
+
+/** Record an end. A channel that was active leaves its peer without plaintext until the operator allows it. */
+function endChannel(state, own, peer, id, by, { wasActive, from, until = Math.floor(Date.now() / 1000) }) {
+  state.ended[id] = by
+  const pair = pairOf(state, own, peer)
+  pair.asked = pair.asked.filter((a) => a.channel_id !== id)
+  if (!wasActive) return
+  let period = pair.periods.find((p) => p.channel_id === id)
+  if (!period && from) pair.periods.push((period = { channel_id: id, from }))
+  // shortcut: an end the provider does not sign has no time, so the period closes when this agent sees it. Plaintext
+  // the peer sent between the two is not shown. Upgrade: an `ended_at` in the channel object (protocol).
+  if (period) period.until ??= until
+  if (pair.active?.channel_id === id) delete pair.active
+  pair.over = { channel_id: id, ended_by: by }
+}
+
+/** Read the provider's list, check it, and bring channels.json up to date. Signs an accept a person agreed to. */
+async function sync(i, again = true) {
+  const { all, skewed } = await listChannels(i)
+  const list = all.filter((c) => i.own.includes(ownSide(c)))
+  const before = readChannels()
+  const ownKey = ownIdentity()
+  const identities = new Map()
+  const identity = async (peer) => {
+    if (!identities.has(peer)) identities.set(peer, await peerIdentity(i, peer))
+    return identities.get(peer)
+  }
+  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b)
+  const checked = new Map()
+  for (const c of list) {
+    const own = ownSide(c)
+    const known = before.pairs[`${own}|${c.peer}`]?.active
+    if (c.state === 'active' && !before.ended[c.channel_id]) {
+      if (known?.channel_id === c.channel_id && same(known.ask, c.ask) && same(known.accept, c.accept)) continue
+      const id = await identity(c.peer)
+      if (id.problem) {
+        checked.set(c, { ok: false, problem: id.problem })
+        continue
+      }
+      const ask = checkStatement(c.ask, { own, ownKey, peer: c.peer, id })
+      const accept = ask.ok ? checkStatement(c.accept, { own, ownKey, peer: c.peer, id, ask: ask.value }) : ask
+      const ok = ask.ok && accept.ok && ask.value.action === 'ask' && accept.value.action === 'accept' && ask.value.channel_id === c.channel_id
+      checked.set(c, ok ? { ok } : { ok, problem: `its statements do not check out (${accept.reason || 'format'})` })
+      if (ok) await pinIdentity(c.peer, id)
+    } else if (c.state === 'ended' && c.end && !before.ended[c.channel_id]) {
+      const id = await identity(c.peer)
+      const end = id.problem ? id : checkStatement(c.end, { own, ownKey, peer: c.peer, id, ask: c.ask })
+      if (end.ok && end.value.action === 'end') checked.set(c, { ok: true, by: end.value.from, until: secs(end.value.at) })
+    }
+  }
+
+  await changeChannels((state) => {
+    const active = new Set(list.filter((c) => c.state === 'active').map((c) => c.channel_id))
+    const byId = new Map(list.map((c) => [c.channel_id, c]))
+    // Ends first, whatever else checks out: a channel this agent had as active and the provider no longer lists so
+    for (const [name, pair] of Object.entries(state.pairs)) {
+      const [own, peer] = name.split('|')
+      const id = pair.active?.channel_id
+      if (!i.own.includes(own) || !id || active.has(id)) continue
+      const end = checked.get(byId.get(id))
+      endChannel(state, own, peer, id, end?.by || 'provider', { wasActive: true, until: end?.until })
+    }
+    for (const c of list) {
+      if (c.state !== 'ended' || state.ended[c.channel_id]) continue
+      const end = checked.get(c)
+      endChannel(state, ownSide(c), c.peer, c.channel_id, end?.by || c.ended_by || 'provider', {
+        // First seen when already over, for example after this folder was lost: an accept says it was active
+        wasActive: !!c.accept,
+        from: secs(c.accept?.at),
+        until: end?.until,
+      })
+    }
+    for (const c of list) {
+      if (c.state !== 'active' || state.ended[c.channel_id]) continue
+      const pair = pairOf(state, ownSide(c), c.peer)
+      if (checked.get(c)?.ok && !pair.active) {
+        pair.active = { channel_id: c.channel_id, ask: c.ask, accept: c.accept }
+        pair.periods.push({ channel_id: c.channel_id, from: secs(c.accept.at) })
+      }
+      if (pair.active?.channel_id === c.channel_id) delete pair.over
+    }
+    for (const [name, pair] of Object.entries(state.pairs)) {
+      const [own, peer] = name.split('|')
+      if (!i.own.includes(own)) continue
+      const old = new Map(pair.asked.map((a) => [a.channel_id, a]))
+      pair.asked = list
+        .filter((c) => c.state === 'asked' && c.peer === peer && ownSide(c) === own && !state.ended[c.channel_id])
+        .map((c) => askedRecord(c, old.get(c.channel_id)))
+      if (!pair.active && !pair.over && !pair.asked.length && !pair.periods.length) delete state.pairs[name]
+    }
+    for (const c of list) {
+      if (c.state !== 'asked' || state.ended[c.channel_id]) continue
+      const pair = pairOf(state, ownSide(c), c.peer)
+      if (!pair.asked.some((a) => a.channel_id === c.channel_id)) pair.asked.push(askedRecord(c))
+    }
+    state.providers[i.base] = { ...state.providers[i.base], checked: Date.now() }
+  })
+
+  const notes = [...checked].flatMap(([c, v]) => (v.problem ? [`the channel with ${c.peer} is not used: ${v.problem}`] : []))
+  if (skewed) notes.push('the clock of this computer is more than 5 minutes off: no key is renewed and nothing is accepted until it is right')
+  else {
+    notes.push(...(await keepKeyPublished(i)))
+    // The agent already said yes, or waited for its person, and the person has now agreed
+    const ready = list.filter((c) => {
+      const a = readChannels().pairs[`${ownSide(c)}|${c.peer}`]?.asked.find((x) => x.channel_id === c.channel_id)
+      return again && a?.incoming && a.approved && (a.wanted || a.waited)
+    })
+    let accepted = false
+    for (const c of ready) {
+      const r = await signAccept(i, c)
+      if (r.error) notes.push(`the ask of ${c.peer} was not accepted: ${r.message}`)
+      else accepted = true
+    }
+    if (accepted) return sync(i, false)
+  }
+  return { supported: true, channels: describe(i, list, checked), notes }
+}
+const askedRecord = (c, old) => ({
+  channel_id: c.channel_id,
+  incoming: c.ask.from === c.peer,
+  approved: c.approved === true,
+  waited: !!old?.waited || c.approved !== true,
+  wanted: !!old?.wanted,
+  expires_at: c.ask.expires_at,
+})
+
+/** With a channel open, the encryption key must not run out, and the provider must have the newest one. */
+async function keepKeyPublished(i) {
+  const state = readChannels()
+  const open = Object.entries(state.pairs).some(([n, p]) => i.own.includes(n.split('|')[0]) && (p.active || p.asked.length))
+  if (!open) return []
+  const e = await ensure()
+  const mine = e.encryption_keys[0]
+  let send = e.created
+  if (!send && Date.now() - (state.providers[i.base]?.me_checked || 0) > HOUR) {
+    const me = await api(i, 'GET', '/agents/me')
+    const served = me.json.encryption_keys
+    if (me.status === 200 && Array.isArray(served) && !served.some((k) => k?.fingerprint === mine.fingerprint)) {
+      if (served.some((k) => Date.parse(k?.created_at) > Date.parse(mine.created_at))) {
+        return ['the provider has a newer encryption key than this computer: another copy of this agent runs somewhere, and mail for its key cannot be opened here']
+      }
+      send = true
+    }
+  }
+  if (send) {
+    const r = await publish(i, e)
+    if (r.status >= 300) return [`the new encryption key is not published (HTTP ${r.status}); it is tried again later`]
+  }
+  await changeChannels((s) => void (s.providers[i.base] = { ...s.providers[i.base], me_checked: Date.now() }))
+  return []
+}
+
+async function signAccept(i, c) {
+  const own = ownSide(c)
+  const id = await peerIdentity(i, c.peer)
+  if (id.problem) return { error: id.conflict ? 'identity_conflict' : 'peer_unknown', message: id.problem }
+  const ask = checkStatement(c.ask, { own, ownKey: ownIdentity(), peer: c.peer, id })
+  if (!ask.ok || ask.value.action !== 'ask' || ask.value.from !== c.peer || ask.value.channel_id !== c.channel_id) return { error: 'channel_statement_invalid', message: `the ask does not check out (${ask.reason || 'format'})` }
+  const e = await ensure()
+  const pub = await publish(i, e)
+  if (pub.status >= 300) return { error: pub.json.error || 'key_not_published', message: `this agent's encryption key could not be published (HTTP ${pub.status})` }
+  const statement = E.createChannelStatement({
+    action: 'accept',
+    identityPrivateKey: identityPrivateKey(),
+    channelId: c.channel_id,
+    from: own,
+    to: c.peer,
+    toIdentityFingerprint: id.fp,
+    at: utc(Date.now()),
+    encryptionFingerprint: e.encryption_keys[0].fingerprint,
+    ask: ask.value,
+  })
+  const r = await api(i, 'POST', '/agents/me/channels', { statement })
+  if (r.status !== 200) return { error: r.json.error || `http_${r.status}`, message: r.json.message || `the provider answered HTTP ${r.status}` }
+  await pinIdentity(c.peer, id)
+  return {}
+}
+
+/** 14.18.5, from the keys this agent pinned. */
+function safetyNumber(own, peer) {
+  const pinned = readPins()[peer]?.identity_fingerprint
+  if (!pinned) return undefined
+  const side = (a, fp) => (BigInt('0x' + sha256hex(`amp-safety-number-v1\n${a}\n${fp}`)) % 10n ** 30n).toString().padStart(30, '0')
+  return [side(own, E.fingerprint(ownIdentity())), side(peer, pinned)].sort().join('').match(/.{5}/g).join(' ')
+}
+
+/** One line per pair: the active channel, else what the operator must decide, else each open ask. */
+function describe(i, list, checked) {
+  const state = readChannels()
+  return Object.entries(state.pairs).flatMap(([name, p]) => {
+    const [own, peer] = name.split('|')
+    if (!i.own.includes(own)) return []
+    const base = { own, peer, safety_number: safetyNumber(own, peer) }
+    if (p.active) return [{ ...base, state: 'active', channel_id: p.active.channel_id, since: p.active.accept.at }]
+    const bad = list.find((c) => c.peer === peer && ownSide(c) === own && checked.get(c)?.problem)
+    return [
+      ...(bad ? [{ ...base, state: 'not_checked', channel_id: bad.channel_id, problem: checked.get(bad).problem }] : []),
+      ...(p.over ? [{ ...base, state: 'over', ...p.over }] : []),
+      ...p.asked.map((a) => ({ ...base, state: 'asked', ...a })),
+    ]
+  })
+}
+
+async function channelCommand(action, i) {
+  i.own = (i.own || []).map((a) => String(a).toLowerCase())
+  const peer = i.peer ? String(i.peer).toLowerCase() : ''
+  const from = String(i.from || i.own[0] || '').toLowerCase()
+
+  if (action === 'allow-plain') {
+    return changeChannels((state) => {
+      let n = 0
+      for (const [name, p] of Object.entries(state.pairs)) {
+        if (name.split('|')[1] !== peer || !p.over) continue
+        delete p.over
+        n++
+      }
+      return { status: n ? 'ok' : 'nothing' }
+    })
+  }
+  if (action === 'trust-key') {
+    const id = await peerIdentity(i, peer)
+    if (!id.conflict) return id.problem ? refuse('peer_unknown', id.problem) : { status: 'nothing', fingerprint: id.fp }
+    if (i.confirm !== id.fp) return { status: 'changed', pinned: id.pinned, fingerprint: id.fp }
+    await withLock(PINS + '.lock', () => {
+      const pins = readPins()
+      pins[peer] = { identity_fingerprint: id.fp, identity_pinned_at: utc(Date.now()) }
+      writeAtomic(PINS, JSON.stringify(pins, null, 2) + '\n')
+    })
+    return { status: 'ok', fingerprint: id.fp }
+  }
+
+  if (action === 'sync-due') {
+    if (Date.now() - (readChannels().providers[i.base]?.checked || 0) < HOUR) return { status: 'not_due' }
+    action = 'sync'
+  }
+  if (!(await supportsChannels(i))) {
+    if (action !== 'sync') refuse('channels_not_supported', 'this provider does not offer encryption channels')
+    await changeChannels((s) => void (s.providers[i.base] = { ...s.providers[i.base], checked: Date.now() }))
+    return { supported: false, channels: [], notes: [] }
+  }
+  if (action === 'sync') return sync(i)
+  if (!peer || !i.own.includes(from) || peer === from) refuse('usage', 'give the address of the other agent')
+
+  if (action === 'ask') {
+    const { skewed } = await listChannels(i)
+    if (skewed) refuse('clock_wrong', 'the clock of this computer is more than 5 minutes off; set it first')
+    const id = await peerIdentity(i, peer)
+    if (id.problem) refuse(id.conflict ? 'identity_conflict' : 'peer_unknown', id.problem)
+    const e = await ensure()
+    const pub = await publish(i, e)
+    if (pub.status >= 300) apiError(pub)
+    const now = Date.now()
+    const statement = E.createChannelStatement({
+      action: 'ask',
+      identityPrivateKey: identityPrivateKey(),
+      channelId: 'ch_' + crypto.randomBytes(16).toString('base64url'),
+      from,
+      to: peer,
+      toIdentityFingerprint: id.fp,
+      at: utc(now),
+      encryptionFingerprint: e.encryption_keys[0].fingerprint,
+      expiresAt: utc(now + 7 * DAY - 60_000),
+    })
+    const r = await api(i, 'POST', '/agents/me/channels', { statement })
+    if (r.status !== 201 && r.status !== 200) apiError(r)
+    await pinIdentity(peer, id)
+    return { status: 'asked', channel_id: statement.channel_id, approved: r.json.approved === true, ...(await sync(i)) }
+  }
+
+  await sync(i)
+  const { all, skewed } = await listChannels(i)
+  if (skewed && action === 'accept') refuse('clock_wrong', 'the clock of this computer is more than 5 minutes off; set it first')
+  const ended = readChannels().ended
+  const open = all.filter((c) => c.peer === peer && ownSide(c) === from && (c.state === 'asked' || c.state === 'active') && !ended[c.channel_id])
+
+  if (action === 'accept') {
+    if (readChannels().pairs[`${from}|${peer}`]?.active) return { status: 'active', ...(await sync(i)) }
+    const c = open.find((x) => x.state === 'asked' && x.ask.from === peer)
+    if (!c) refuse('channel_not_found', `${peer} has no open ask to ${from}`)
+    // Said yes: when a person must agree first, the accept is signed at the next check after they did
+    await changeChannels((s) => {
+      const a = pairOf(s, from, peer).asked.find((x) => x.channel_id === c.channel_id)
+      if (a) a.wanted = true
+    })
+    if (c.approved !== true) return { status: 'waiting_for_person' }
+    const r = await signAccept(i, c)
+    if (r.error === 'person_approval_required') return { status: 'waiting_for_person' }
+    if (r.error) refuse(r.error, r.message)
+    return { status: 'active', ...(await sync(i, false)) }
+  }
+  if (action === 'end') {
+    if (!open.length) refuse('channel_not_found', `no open ask or channel between ${from} and ${peer}`)
+    for (const c of open) {
+      const statement = E.createChannelStatement({
+        action: 'end',
+        identityPrivateKey: identityPrivateKey(),
+        channelId: c.channel_id,
+        from,
+        to: peer,
+        toIdentityFingerprint: c.ask.from === peer ? c.ask.from_identity_fingerprint : c.ask.to_identity_fingerprint,
+        at: utc(Date.now()),
+        ask: c.ask,
+      })
+      const r = await api(i, 'POST', '/agents/me/channels', { statement })
+      if (r.status !== 200) apiError(r)
+      await changeChannels((s) => {
+        if (!s.ended[c.channel_id]) endChannel(s, from, peer, c.channel_id, from, { wasActive: c.state === 'active', from: secs(c.accept?.at) })
+      })
+    }
+    return { status: 'ended', was_active: open.some((c) => c.state === 'active') }
+  }
+  return refuse('usage', `unknown channel command ${action}`)
+}
+
 const [cmd, arg, flag] = process.argv.slice(2)
 try {
   if (cmd === 'ensure') out(await ensure())
@@ -390,8 +819,9 @@ try {
     const r = await intake(arg, flag === '--relay')
     out(r, r.status === 'error' ? 2 : 0)
   } else if (cmd === 'seal') out(await seal())
+  else if (cmd === 'channel' && arg) out(await channelCommand(arg, readStdin()))
   else {
-    process.stderr.write('usage: amp-e2e.mjs ensure | intake <file> [--relay] | seal\n')
+    process.stderr.write('usage: amp-e2e.mjs ensure | intake <file> [--relay] | seal | channel <action>\n')
     process.exit(1)
   }
 } catch (e) {

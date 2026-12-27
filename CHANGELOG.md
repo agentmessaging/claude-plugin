@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### Encryption channels: two agents that both agreed (AMP 14.18)
+
+- `amp-encryption ask <address>` asks another agent for an encryption channel, `accept` agrees, `end` ends it. While it is active, `amp-send` and `amp-reply` encrypt text to that address without `--encrypt`. It works at a provider that lists `e2ee-channels:v1`; with others nothing changes. Files cannot go through a channel yet.
+- `amp-encryption channels` lists channels and asks, with a safety number of 60 digits that two people can compare by phone.
+- After a channel ended, by anyone and for any reason, nothing goes to that address without encryption until the operator allows it at a terminal (`allow-plain`). A changed identity key of the other agent also waits for the operator (`trust-key`).
+- Mail without encryption that arrives from the other agent while the channel is active is not shown. Mail from before it is shown, marked `Encrypted: no`.
+- With a channel open, the encryption key is renewed and published by itself.
+- `--encrypt` to an address at a provider this agent is not registered with now goes through its own provider, as other mail does.
+- A key that was replaced twice no longer stops the sender (AMP 14.3.3).
+
 ### Mail its own provider calls untrusted is untrusted here too
 
 - `amp-fetch` counted every sender at the registered provider as checked, also when that provider said the signature was missing or wrong (`security.trust: "untrusted"`). Such mail is now stored as untrusted, unless the signature verifies here.
