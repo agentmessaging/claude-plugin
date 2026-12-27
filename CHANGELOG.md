@@ -9,6 +9,7 @@
 - After a channel ended, by anyone and for any reason, nothing goes to that address without encryption until the operator allows it at a terminal (`allow-plain`). A changed identity key of the other agent also waits for the operator (`trust-key`).
 - Mail without encryption that arrives from the other agent while the channel is active is not shown. Mail from before it is shown, marked `Encrypted: no`.
 - With a channel open, the encryption key is renewed and published by itself.
+- When the provider says when a channel ended (`ended_at`), mail without encryption sent after that moment is shown.
 - `amp-inbox` and `amp-fetch` check the channels once an hour, and `amp-read` does it at once for the provider's channel notice.
 - `--encrypt` to an address at a provider this agent is not registered with now goes through its own provider, as other mail does.
 - A key that was replaced twice no longer stops the sender (AMP 14.3.3).

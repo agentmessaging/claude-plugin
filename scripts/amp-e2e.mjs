@@ -2025,6 +2025,7 @@ function checkStatement(s, { own, ownKey, peer, id, ask }) {
 }
 var ownIdentity = () => crypto2.createPublicKey(identityPrivateKey());
 var ownSide = (c) => c.ask?.from === c.peer ? c.ask.to : c.ask?.from;
+var endedAt = (c, end) => secs(c?.ended_at) || end?.until || void 0;
 async function listChannels(i) {
   const all = [];
   let cursor = "";
@@ -2090,8 +2091,9 @@ async function sync(i, again = true) {
       const [own, peer] = name.split("|");
       const id = pair.active?.channel_id;
       if (!i.own.includes(own) || !id || active.has(id)) continue;
-      const end = checked.get(byId.get(id));
-      endChannel(state, own, peer, id, end?.by || "provider", { wasActive: true, until: end?.until });
+      const c = byId.get(id);
+      const end = checked.get(c);
+      endChannel(state, own, peer, id, end?.by || "provider", { wasActive: true, until: endedAt(c, end) });
     }
     for (const c of list) {
       if (c.state !== "ended" || state.ended[c.channel_id]) continue;
@@ -2100,7 +2102,7 @@ async function sync(i, again = true) {
         // First seen when already over, for example after this folder was lost: an accept says it was active
         wasActive: !!c.accept,
         from: secs(c.accept?.at),
-        until: end?.until
+        until: endedAt(c, end)
       });
     }
     for (const c of list) {

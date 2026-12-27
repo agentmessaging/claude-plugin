@@ -483,6 +483,8 @@ function checkStatement(s, { own, ownKey, peer, id, ask }) {
 const ownIdentity = () => crypto.createPublicKey(identityPrivateKey())
 const ownSide = (c) => (c.ask?.from === c.peer ? c.ask.to : c.ask?.from)
 
+/** When a channel ended: the provider's clock, which also sets the time of each message, else the signed end. */
+const endedAt = (c, end) => secs(c?.ended_at) || end?.until || undefined
 /** The answer says whether this agent can have channels: a provider can offer them to some agents only, which /info cannot show. */
 async function listChannels(i) {
   const all = []
@@ -507,8 +509,7 @@ function endChannel(state, own, peer, id, by, { wasActive, from, until = Math.fl
   if (!wasActive) return
   let period = pair.periods.find((p) => p.channel_id === id)
   if (!period && from) pair.periods.push((period = { channel_id: id, from }))
-  // shortcut: an end the provider does not sign has no time, so the period closes when this agent sees it. Plaintext
-  // the peer sent between the two is not shown. Upgrade: an `ended_at` in the channel object (protocol).
+  // Without a time from the provider or a signed end, the period closes when this agent sees the end
   if (period) period.until ??= until
   if (pair.active?.channel_id === id) delete pair.active
   pair.over = { channel_id: id, ended_by: by }
@@ -558,8 +559,9 @@ async function sync(i, again = true) {
       const [own, peer] = name.split('|')
       const id = pair.active?.channel_id
       if (!i.own.includes(own) || !id || active.has(id)) continue
-      const end = checked.get(byId.get(id))
-      endChannel(state, own, peer, id, end?.by || 'provider', { wasActive: true, until: end?.until })
+      const c = byId.get(id)
+      const end = checked.get(c)
+      endChannel(state, own, peer, id, end?.by || 'provider', { wasActive: true, until: endedAt(c, end) })
     }
     for (const c of list) {
       if (c.state !== 'ended' || state.ended[c.channel_id]) continue
@@ -568,7 +570,7 @@ async function sync(i, again = true) {
         // First seen when already over, for example after this folder was lost: an accept says it was active
         wasActive: !!c.accept,
         from: secs(c.accept?.at),
-        until: end?.until,
+        until: endedAt(c, end),
       })
     }
     for (const c of list) {
