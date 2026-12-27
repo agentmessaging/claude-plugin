@@ -244,6 +244,19 @@ JS
     [ "$status" -ne 0 ] && [[ "$output" == *"has ended"* ]] || { echo "$output"; false; }
 }
 
+@test "channels: plaintext sent after the provider ended the channel is shown, though this agent saw the end later" {
+    open_channel
+    edit '.channels[0] += {ended_by: "provider", ended_at: (now + 600 | todate)}'
+    enc "$B" channels; editch "$B" '.pairs = {}'
+    say "$B" "$ALICE" "Inside" "inside text"; say "$B" "$ALICE" "After" "after text"
+    edit '.pending[0].envelope.timestamp = (now + 500 | todate) | .pending[1].envelope.timestamp = (now + 700 | todate)'
+    fetch "$A"
+    run as "$A" bash "${SCRIPTS_DIR}/amp-inbox.sh" --all
+    enc "$A" channels
+    run as "$A" bash "${SCRIPTS_DIR}/amp-inbox.sh" --all
+    [[ "$output" == *"After"* && "$output" != *"Inside"* ]] || { echo "$output"; false; }
+}
+
 @test "channels: one that disappears from the list has ended" {
     open_channel
     edit '.channels = []'

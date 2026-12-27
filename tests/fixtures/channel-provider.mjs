@@ -40,6 +40,7 @@ const server = http.createServer(async (req, res) => {
     ...(c.accept ? { accept: c.accept } : {}),
     ...(c.end ? { end: c.end } : {}),
     ...(c.ended_by ? { ended_by: c.ended_by } : {}),
+    ...(c.ended_at ? { ended_at: c.ended_at } : {}),
   })
   if (p === '/agents/me' && req.method === 'PATCH') {
     Object.assign(s.agents[me], { encryption_keys: JSON.parse(body).encryption_keys })
