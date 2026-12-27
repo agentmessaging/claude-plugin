@@ -731,6 +731,8 @@ async function channelCommand(action, i) {
 
   if (action === 'sync-due') {
     if (Date.now() - (readChannels().providers[i.base]?.checked || 0) < HOUR) return { status: 'not_due' }
+    // Before the call, so a provider that does not answer is asked once an hour too
+    await changeChannels((s) => void (s.providers[i.base] = { ...s.providers[i.base], checked: Date.now() }))
     action = 'sync'
   }
   if (!(await supportsChannels(i))) {

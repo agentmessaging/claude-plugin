@@ -270,3 +270,21 @@ JS
     run say "$B" "$ALICE" "Plain" "no thanks"
     [ "$status" -eq 0 ] || { echo "$output"; false; }
 }
+
+@test "channels: an agent that never runs amp-fetch learns of a channel from its inbox and from the notice" {
+    edit '.person = true'
+    enc "$A" ask "$BOB"
+    edit --arg a "$ALICE" '.channels[0].agreed = [$a]'
+    enc "$B" accept "$ALICE"
+    edit --arg a "$ALICE" --arg b "$BOB" '.channels[0].agreed = [$a, $b]'
+    editch "$B" '.providers = {}'
+    as "$B" bash "${SCRIPTS_DIR}/amp-inbox.sh"
+    [ "$(jq -r '.channels[0].accept.from' "$STATE")" = "$BOB" ]
+
+    d="$A/messages/inbox/_provider_testorg_amp_example_com"; mkdir -p "$d"
+    jq -n --arg to "$ALICE" '{envelope: {id: "msg_1700000000_notice1", from: "_provider@testorg.amp.example.com", to: $to, subject: "Encryption channel", priority: "normal", timestamp: "2026-12-27T08:00:00Z"},
+        payload: {type: "system", message: "A channel changed", context: {provider: "amp.example.com", amp_notice: "channel"}}, local: {status: "unread"}}' > "$d/msg_1700000000_notice1.json"
+    [ "$(jq '[.pairs[].active // empty] | length' "$A/e2e/channels.json")" = "0" ]
+    as "$A" bash "${SCRIPTS_DIR}/amp-read.sh" msg_1700000000_notice1
+    [ "$(jq '[.pairs[].active // empty] | length' "$A/e2e/channels.json")" = "1" ]
+}
