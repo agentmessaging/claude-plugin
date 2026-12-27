@@ -1402,6 +1402,16 @@ amp_channel_sync() {
     printf '%s' "$res" | jq -r '(.notes // [])[] | "Note: " + .' >&2 2>/dev/null || true
 }
 
+# The same for every outside registration. An agent whose mail is collected for it (AI Maestro) never runs amp-fetch.
+# Args: [now]
+amp_channel_sync_all() {
+    local f
+    for f in "${AMP_REGISTRATIONS_DIR}"/*.json; do
+        [ -f "$f" ] && [[ "$(jq -r '.provider // empty' "$f" 2>/dev/null)" != *.local ]] && amp_channel_sync "$f" "${1:-}"
+    done
+    return 0
+}
+
 # What may go to an address: "none" (no channel: as always), "active" (encrypt), "over <who>" (a channel ended: nothing in
 # plaintext until the operator allows it), "other <own address>" (the channel is with another address of this agent),
 # or "damaged". Args: from, to

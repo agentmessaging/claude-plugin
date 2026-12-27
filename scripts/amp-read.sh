@@ -123,6 +123,11 @@ require_init
 # An end-to-end encrypted message is decrypted and checked once, when it is first read (AMP 14.6 intake)
 if [ "$BOX" = "inbox" ] && _amp_msg_file=$(find_message_file "$MESSAGE_ID" "$AMP_INBOX_DIR"); then
     amp_e2e_intake_file "$_amp_msg_file"
+    # A channel notice (AMP 14.18.4) is only a hint: read the list, whoever sent it
+    if [ "$(jq -r '.payload.context.amp_notice? // empty' "$_amp_msg_file" 2>/dev/null)" = "channel" ]; then
+        amp_channel_sync_all now
+        echo "See: amp-encryption channels" >&2
+    fi
 fi
 
 # Read the message (set -e will exit on failure)
