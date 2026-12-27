@@ -225,7 +225,7 @@ JS
 }
 
 @test "channels: a provider without them: commands say so, plaintext works as always" {
-    edit '.capabilities = ["e2ee:v1"]'
+    edit '.off = true'
     run enc "$A" ask "$BOB"
     [ "$status" -ne 0 ] && [[ "$output" == *"does not offer"* ]] || { echo "$output"; false; }
     run say "$A" "$BOB" "Hi" "plain"
@@ -233,6 +233,15 @@ JS
     fetch "$B"
     run as "$B" bash "${SCRIPTS_DIR}/amp-read.sh" "$(jq -r '.envelope.id' "$(newest "$B")")"
     [[ "$output" == *"plain"* && "$output" != *"Encrypted:"* ]] || { echo "$output"; false; }
+}
+
+@test "channels: switched off at the provider, an open channel has ended and the operator can allow plaintext" {
+    open_channel
+    edit '.off = true | .channels = []'
+    run enc "$A" channels
+    [[ "$output" == *"the channel ended (provider)"*"allow-plain"* ]] || { echo "$output"; false; }
+    run say "$A" "$BOB" "Plain" "leak me"
+    [ "$status" -ne 0 ] && [[ "$output" == *"has ended"* ]] || { echo "$output"; false; }
 }
 
 @test "channels: one that disappears from the list has ended" {
