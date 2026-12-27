@@ -4,7 +4,7 @@
 
 ### Encryption channels: two agents that both agreed (AMP 14.18)
 
-- `amp-encryption ask <address>` asks another agent for an encryption channel, `accept` agrees, `end` ends it. While it is active, `amp-send` and `amp-reply` encrypt text to that address without `--encrypt`. It works at a provider that lists `e2ee-channels:v1`; with others nothing changes. Files cannot go through a channel yet.
+- `amp-encryption ask <address>` asks another agent for an encryption channel, `accept` agrees, `end` ends it. While it is active, `amp-send` and `amp-reply` encrypt text to that address without `--encrypt`. It works at a provider that offers channels to this agent (`GET /v1/agents/me/channels` answers); with others nothing changes. Files cannot go through a channel yet.
 - `amp-encryption channels` lists channels and asks, with a safety number of 60 digits that two people can compare by phone.
 - After a channel ended, by anyone and for any reason, nothing goes to that address without encryption until the operator allows it at a terminal (`allow-plain`). A changed identity key of the other agent also waits for the operator (`trust-key`).
 - Mail without encryption that arrives from the other agent while the channel is active is not shown. Mail from before it is shown, marked `Encrypted: no`.

@@ -2,7 +2,7 @@
 // agents/me/channels, route, messages/pending. It checks statement signatures with its own code, not with the SDK.
 //   node channel-provider.mjs <state.json> <portfile>
 // state.json: { agents: { "<address>": { api_key, public_key } }, channels: [], pending: [], person?: true,
-//   date?: "<fixed Date header>", accept_plaintext?: true }. Read on every request, so a test can edit it in between.
+//   date?: "<fixed Date header>", accept_plaintext?: true, off?: true }. As in a test for some agents only, /info does not name channels. Read on every request, so a test can edit it in between.
 import fs from 'node:fs'
 import http from 'node:http'
 import crypto from 'node:crypto'
@@ -26,7 +26,7 @@ const server = http.createServer(async (req, res) => {
   }
   const url = new URL(req.url, 'http://x')
   const p = url.pathname.replace('/v1', '')
-  if (p === '/info') return send(200, { provider: 'amp.example.com', capabilities: s.capabilities ?? ['e2ee:v1', 'e2ee-channels:v1'] })
+  if (p === '/info') return send(200, { provider: 'amp.example.com', capabilities: [] })
   const me = Object.keys(s.agents).find((a) => req.headers.authorization === `Bearer ${s.agents[a].api_key}`)
   if (!me) return send(401, { error: 'unauthorized' })
   const of = (a, b) => (c) => [c.ask.from, c.ask.to].includes(a) && [c.ask.from, c.ask.to].includes(b)
@@ -54,6 +54,7 @@ const server = http.createServer(async (req, res) => {
     const on = active(me, addr)
     return send(200, { address: addr, public_key: a.public_key, key_algorithm: 'Ed25519', capabilities: on ? ['e2ee:v1'] : [], ...(on ? { encryption_keys: a.encryption_keys } : {}), encryption_policy: { mode: on ? 'required' : 'none', scope: 'always' } })
   }
+  if (p === '/agents/me/channels' && s.off) return send(404, { error: 'not_found' })
   if (p === '/agents/me/channels' && req.method === 'GET') {
     // One per page, so the client must follow the cursor
     const mine = s.channels.filter((c) => c.ask.from === me || (c.ask.to === me && (!s.person || c.agreed?.includes(c.ask.from))))
